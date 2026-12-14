@@ -22,12 +22,18 @@ const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, no-cache, must-revalidate',
   'X-Content-Type-Options': 'nosniff'
 }
+const STANDALONE_SECURITY_HEADERS = {
+  ...NO_STORE_HEADERS,
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+}
 
 function readPluginVersion(root = PLUGIN_ROOT) {
   try {
-    return JSON.parse(fs.readFileSync(join(root, 'plugin.json'), 'utf8')).version || '1.3.2'
+    return JSON.parse(fs.readFileSync(join(root, 'plugin.json'), 'utf8')).version || '1.3.3'
   } catch {
-    return '1.3.2'
+    return '1.3.3'
   }
 }
 
@@ -143,6 +149,29 @@ function timingSafeEqualStr(a, b) {
   return crypto.timingSafeEqual(ba, bb)
 }
 
+export function isAllowedLocalRequest(req, boundPort = null) {
+  const hostRaw = String(req?.headers?.host || '').trim()
+  const hostMatch = /^(127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?$/i.exec(hostRaw)
+  if (!hostMatch) return false
+  const hostPort = hostMatch[2] ? Number(hostMatch[2]) : 80
+  if (Number.isInteger(boundPort) && boundPort > 0 && hostPort !== boundPort) return false
+
+  const fetchSite = String(req?.headers?.['sec-fetch-site'] || '').trim().toLowerCase()
+  if (fetchSite && !['same-origin', 'none', 'same-site'].includes(fetchSite)) return false
+
+  const originRaw = String(req?.headers?.origin || '').trim()
+  if (originRaw) {
+    let originUrl
+    try { originUrl = new URL(originRaw) } catch { return false }
+    if (originUrl.protocol !== 'http:') return false
+    const originHost = originUrl.hostname.toLowerCase()
+    if (!['127.0.0.1', 'localhost', '[::1]', '::1'].includes(originHost)) return false
+    const originPort = originUrl.port ? Number(originUrl.port) : 80
+    if (originPort !== hostPort) return false
+  }
+  return true
+}
+
 export function createStandaloneServer({
   stateDir = resolveStateDir(process.env),
   csrfToken = crypto.randomBytes(24).toString('hex'),
@@ -150,17 +179,24 @@ export function createStandaloneServer({
   env = process.env
 } = {}) {
   const server = http.createServer((req, res) => {
+    const addr = server.address()
+    const boundPort = addr && typeof addr === 'object' ? addr.port : null
+    if (!isAllowedLocalRequest(req, boundPort)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', ...STANDALONE_SECURITY_HEADERS })
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden host or origin' }))
+      return
+    }
     const url = (req.url || '/').split('?')[0]
     if (req.method === 'GET' && url === '/') {
       const html = renderPanelHtml(csrfToken)
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...NO_STORE_HEADERS })
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...STANDALONE_SECURITY_HEADERS })
       res.end(html)
       return
     }
     if (req.method === 'POST' && url.startsWith('/api/')) {
       const token = String(req.headers['x-nvu-csrf'] || '')
       if (!timingSafeEqualStr(token, csrfToken)) {
-        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', ...NO_STORE_HEADERS })
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', ...STANDALONE_SECURITY_HEADERS })
         res.end(JSON.stringify({ ok: false, error: 'Invalid CSRF token' }))
         return
       }
@@ -173,7 +209,7 @@ export function createStandaloneServer({
       })
       req.on('end', () => {
         if (tooBig) {
-          res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8', ...NO_STORE_HEADERS })
+          res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8', ...STANDALONE_SECURITY_HEADERS })
           res.end(JSON.stringify({ ok: false, error: 'Payload too large' }))
           return
         }
@@ -181,18 +217,18 @@ export function createStandaloneServer({
         if (raw.trim()) {
           try { parsed = JSON.parse(raw) }
           catch {
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', ...NO_STORE_HEADERS })
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', ...STANDALONE_SECURITY_HEADERS })
             res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }))
             return
           }
         }
         const out = dispatchApi(url, parsed, { stateDir, pluginRoot, env })
-        res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8', ...NO_STORE_HEADERS })
+        res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8', ...STANDALONE_SECURITY_HEADERS })
         res.end(JSON.stringify(out.body))
       })
       return
     }
-    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', ...NO_STORE_HEADERS })
+    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', ...STANDALONE_SECURITY_HEADERS })
     res.end(JSON.stringify({ ok: false, error: 'Not found' }))
   })
   return { server, csrfToken }

@@ -1,4 +1,4 @@
-// DeepSeek Harness Desktop 0.2.1-rc.3. The host owns the turn and the file card.
+// DeepSeek Harness Desktop 0.2.1-rc.3+. The host owns the turn and the file card.
 window.__ModuleLoader__.load({
   id: 'dsh-native-visual-ui',
   factory: require => {
@@ -16,6 +16,20 @@ window.__ModuleLoader__.load({
       '--border', '--primary', '--primary-foreground', '--accent', '--success',
       '--warning', '--error', '--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5', '--chart-6'
     ]
+    // DeepSeek Harness 0.3.x real theme aliases mapped onto semantic visual tokens.
+    const dshAliasMap = {
+      '--background': ['--dsw-alias-bg-base', '--dsw-alias-bg-canvas'],
+      '--card': ['--dsw-alias-bg-layer-1', '--dsw-alias-bg-layer-2', '--dsw-alias-bg-elevated'],
+      '--card-border': ['--dsw-alias-border-subtle', '--dsw-alias-border-primary', '--dsw-alias-divider'],
+      '--border': ['--dsw-alias-border-primary', '--dsw-alias-divider', '--dsw-alias-border-subtle'],
+      '--foreground': ['--dsw-alias-label-primary', '--dsw-alias-text-primary'],
+      '--muted-foreground': ['--dsw-alias-label-secondary', '--dsw-alias-label-tertiary', '--dsw-alias-text-secondary'],
+      '--primary': ['--dsw-alias-brand-primary', '--dsw-alias-accent-primary'],
+      '--accent': ['--dsw-alias-bg-layer-2', '--dsw-alias-bg-hover'],
+      '--success': ['--dsw-alias-status-success', '--dsw-alias-semantic-success'],
+      '--warning': ['--dsw-alias-status-warning', '--dsw-alias-semantic-warning'],
+      '--error': ['--dsw-alias-status-error', '--dsw-alias-semantic-danger']
+    }
     const darkPalette = {
       '--foreground': '#f1f4ff', '--muted-foreground': '#9aa5c2', '--background': '#141722',
       '--card': '#1b2030', '--card-border': '#2a3248', '--border': '#2f3852',
@@ -32,9 +46,15 @@ window.__ModuleLoader__.load({
       '--chart-1': '#2563eb', '--chart-2': '#0284c7', '--chart-3': '#059669',
       '--chart-4': '#d97706', '--chart-5': '#7c3aed', '--chart-6': '#db2777'
     }
-    const normalize = path => path.replaceAll('\\', '/')
-      .replace(/^([A-Z]):/, (_, d) => d.toLowerCase() + ':')
-      .replace(/\/+$/, '')
+    const disallowedTags = new Set(['iframe', 'base', 'embed', 'object', 'form', 'frame', 'link'])
+    const disallowedUrlAttrs = new Set(['src', 'srcset', 'action', 'formaction', 'poster', 'background', 'data', 'srcdoc', 'ping'])
+    const safeCssVal = /^[#a-zA-Z0-9(),.%\s/-]+$/
+
+    // Normalize slashes and full lowercase on Windows drive-letter paths (case-insensitive FS).
+    const normalize = path => {
+      const slash = path.replaceAll('\\', '/').replace(/\/+$/, '')
+      return /^[A-Za-z]:\//.test(slash) || /^[A-Za-z]:$/.test(slash) ? slash.toLowerCase() : slash
+    }
 
     // present records absolute paths. Avoid matching a similar suffix outside this workspace.
     function eligible(cwd, path) {
@@ -56,8 +76,8 @@ window.__ModuleLoader__.load({
       }
       const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s)
       if (hex) {
-        const h = hex[1].length === 3 ? hex[1].split('').map(c => c + c).join('') : hex[1]
-        const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16)
+        const hv = hex[1].length === 3 ? hex[1].split('').map(c => c + c).join('') : hex[1]
+        const r = parseInt(hv.slice(0, 2), 16), g = parseInt(hv.slice(2, 4), 16), b = parseInt(hv.slice(4, 6), 16)
         return 0.2126 * r + 0.7152 * g + 0.0722 * b
       }
       return null
@@ -73,10 +93,15 @@ window.__ModuleLoader__.load({
       if (bgLum !== null) return bgLum < 128
       const fgLum = parseColorLuminance(foundTokens['--foreground']) ?? parseColorLuminance(bodyCs?.color) ?? parseColorLuminance(rootCs?.color)
       if (fgLum !== null) return fgLum > 140
-      const scheme = String(rootCs?.colorScheme || bodyCs?.colorScheme || '').toLowerCase()
+      const scheme = String(root?.style?.colorScheme || rootCs?.colorScheme || bodyCs?.colorScheme || '').toLowerCase()
       if (scheme.includes('dark') && !scheme.includes('light')) return true
       if (scheme.includes('light') && !scheme.includes('dark')) return false
       return null
+    }
+
+    function readToken(rootCs, bodyCs, name) {
+      const val = (bodyCs?.getPropertyValue?.(name) || rootCs?.getPropertyValue?.(name) || '').trim()
+      return val && safeCssVal.test(val) ? val : ''
     }
 
     function readHostThemeDecls() {
@@ -87,8 +112,14 @@ window.__ModuleLoader__.load({
         const bodyCs = document.body ? getComputedStyle(document.body) : null
         const found = {}
         for (const token of themeTokens) {
-          const val = (rootCs?.getPropertyValue?.(token) || bodyCs?.getPropertyValue?.(token) || '').trim()
-          if (val && /^[#a-zA-Z0-9(),.%\s/-]+$/.test(val)) found[token] = val
+          let val = readToken(rootCs, bodyCs, token)
+          if (!val && dshAliasMap[token]) {
+            for (const alias of dshAliasMap[token]) {
+              val = readToken(rootCs, bodyCs, alias)
+              if (val) break
+            }
+          }
+          if (val) found[token] = val
         }
         const isDark = detectHostDark(root, rootCs, bodyCs, found)
         if (isDark === null && !Object.keys(found).length) return ''
@@ -112,17 +143,19 @@ window.__ModuleLoader__.load({
     }
 
     function buildResizeBridge(token) {
-      return '<script>(function(){var t=' + JSON.stringify(token) + ',last=0;' +
+      return '<script>(function(){var t=' + JSON.stringify(token) + ',last=0,burst=[];' +
         'function measure(){var b=document.body;if(!b)return 0;' +
         'var h=b.getBoundingClientRect?Math.ceil(b.getBoundingClientRect().height):0;' +
         'var k=b.children||[];for(var i=0;i<k.length;i++){var n=k[i];' +
         'if(n.tagName==="SCRIPT"||n.tagName==="STYLE")continue;' +
         'var r=n.getBoundingClientRect?n.getBoundingClientRect():null;' +
         'if(r&&r.bottom>h)h=Math.ceil(r.bottom);}' +
-        'try{h+=Math.ceil(parseFloat(getComputedStyle(b).paddingBottom)||0);}catch(_){}' +
         'return h||Math.max(b.offsetHeight||0,b.scrollHeight||0);}' +
         'function send(){try{var h=measure();' +
-        'if(h>0&&Math.abs(h-last)>=2&&window.parent&&window.parent!==window){last=h;window.parent.postMessage({type:"nvu:resize",token:t,height:h},"*");}}catch(_){}}' +
+        'if(!(h>0&&Math.abs(h-last)>=2))return;' +
+        'var now=Date.now();burst=burst.filter(function(ts){return now-ts<600;});' +
+        'if(burst.length>=8)return;burst.push(now);last=h;' +
+        'if(window.parent&&window.parent!==window){window.parent.postMessage({type:"nvu:resize",token:t,height:h},"*");}}catch(_){}}' +
         'window.addEventListener("message",function(ev){var d=ev&&ev.data;if(!d||d.type!=="nvu:theme"||d.token!==t||typeof d.css!=="string")return;' +
         'var el=document.getElementById("nvu-host-theme");if(!el){el=document.createElement("style");el.id="nvu-host-theme";(document.head||document.documentElement).appendChild(el);}' +
         'el.textContent=d.css;try{window.dispatchEvent(new Event("themechange"));}catch(_){}setTimeout(send,30);});' +
@@ -130,15 +163,102 @@ window.__ModuleLoader__.load({
         'window.addEventListener("load",function(){last=0;send();});setTimeout(send,60);})();</script>'
     }
 
-    function hasDisallowedMarkup(body) {
-      const markup = body
-        .replace(/<script\b([^>]*)>[\s\S]*?<\/script\s*>/gi, '<script$1></script>')
-        .replace(/<style\b([^>]*)>[\s\S]*?<\/style\s*>/gi, '<style$1></style>')
-      if (/<(?:iframe|base|embed|object|form|frame|link)\b|<meta\b[^>]*http-equiv/i.test(markup)) return true
-      for (const [tag] of markup.matchAll(/<[a-z][a-z0-9:-]*\b[^>]*>/gi)) {
-        if (/\b(?:src|srcset|action|poster)\s*=|\bhref\s*=\s*(?!["']#)/i.test(tag)) return true
+    // Quote-aware HTML tag scanner + root viewport-height CSS check.
+    function inspectMarkup(body) {
+      let i = 0
+      const len = body.length
+      let cssText = ''
+      while (i < len) {
+        const lt = body.indexOf('<', i)
+        if (lt < 0) break
+        i = lt
+        if (body.startsWith('<!--', i)) {
+          const end = body.indexOf('-->', i + 4)
+          i = end < 0 ? len : end + 3
+          continue
+        }
+        const ch1 = body[i + 1] || ''
+        if (ch1 === '/' || ch1 === '!' || ch1 === '?') {
+          let j = i + 2
+          let q = ''
+          while (j < len) {
+            const c = body[j]
+            if (q) { if (c === q) q = '' }
+            else if (c === '"' || c === "'") q = c
+            else if (c === '>') { j++; break }
+            j++
+          }
+          i = j
+          continue
+        }
+        if (!/[A-Za-z]/.test(ch1)) { i++; continue }
+        let j = i + 1
+        while (j < len && /[A-Za-z0-9:-]/.test(body[j])) j++
+        const tag = body.slice(i + 1, j).toLowerCase()
+        if (disallowedTags.has(tag)) return { blocked: true, reason: 'Blocked unsafe tag <' + tag + '> in preview HTML.' }
+        let selfClosing = false
+        while (j < len) {
+          while (j < len && /\s/.test(body[j])) j++
+          if (j >= len) break
+          if (body[j] === '>') { j++; break }
+          if (body[j] === '/' && body[j + 1] === '>') { selfClosing = true; j += 2; break }
+          if (body[j] === '/') { j++; continue }
+          const ns = j
+          while (j < len && !/[\s=/>"']/.test(body[j])) j++
+          if (j === ns) { j++; continue }
+          const attr = body.slice(ns, j).toLowerCase()
+          while (j < len && /\s/.test(body[j])) j++
+          let val = ''
+          if (body[j] === '=') {
+            j++
+            while (j < len && /\s/.test(body[j])) j++
+            if (body[j] === '"' || body[j] === "'") {
+              const q = body[j++]
+              const vs = j
+              while (j < len && body[j] !== q) j++
+              val = body.slice(vs, j)
+              if (j < len && body[j] === q) j++
+            } else {
+              const vs = j
+              while (j < len && !/[\s>]/.test(body[j])) j++
+              val = body.slice(vs, j)
+            }
+          }
+          if (tag === 'meta' && attr === 'http-equiv') {
+            return { blocked: true, reason: 'Blocked meta http-equiv in preview HTML.' }
+          }
+          if (/^on[a-z]+$/.test(attr)) {
+            return { blocked: true, reason: 'Blocked inline event handler attribute in preview HTML.' }
+          }
+          if (disallowedUrlAttrs.has(attr)) {
+            return { blocked: true, reason: 'Blocked external attribute "' + attr + '" in preview HTML.' }
+          }
+          if ((attr === 'href' || attr === 'xlink:href') && !val.trim().startsWith('#')) {
+            return { blocked: true, reason: 'Blocked external href in preview HTML.' }
+          }
+          if ((tag === 'html' || tag === 'body') && attr === 'style' && /\b(?:min-)?height\s*:\s*[0-9.]+(?:vh|dvh|svh|%)/i.test(val)) {
+            return { blocked: true, reason: 'Blocked viewport-relative root height in preview HTML.' }
+          }
+        }
+        i = j
+        if (!selfClosing && (tag === 'script' || tag === 'style')) {
+          const closeRe = tag === 'script' ? /<\/script\s*>/gi : /<\/style\s*>/gi
+          closeRe.lastIndex = i
+          const cm = closeRe.exec(body)
+          const bodyEnd = cm ? cm.index : len
+          if (tag === 'style') cssText += body.slice(i, bodyEnd) + '\n'
+          i = cm ? cm.index + cm[0].length : len
+        }
       }
-      return false
+      const cleanCss = cssText.replace(/\/\*[\s\S]*?\*\//g, ' ')
+      for (const m of cleanCss.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
+        const selectors = m[1].split(',').map(s => s.trim())
+        if (selectors.some(s => /^(?:html|body)(?:$|\s|[:.#\[])/i.test(s)) &&
+            /\b(?:min-)?height\s*:\s*[0-9.]+(?:vh|dvh|svh|%)/i.test(m[2])) {
+          return { blocked: true, reason: 'Blocked viewport-relative html/body height that destabilizes auto-resize.' }
+        }
+      }
+      return { blocked: false }
     }
 
     function prepare(file, path, token) {
@@ -164,8 +284,9 @@ window.__ModuleLoader__.load({
         return { ok: false, silent: false, reason: 'VISUAL_META requires id, title, summary, elements[{id,visual,meaning}], and initialState.' }
       }
       const body = html.slice(header[0].length)
-      if (hasDisallowedMarkup(body)) {
-        return { ok: false, silent: false, reason: 'Blocked unsafe tag, meta http-equiv, or external URL in preview HTML.' }
+      const check = inspectMarkup(body)
+      if (check.blocked) {
+        return { ok: false, silent: false, reason: check.reason }
       }
       // Put CSP restrictions before any script or user markup.
       const themeStyle = readHostThemeCss()
@@ -199,16 +320,21 @@ window.__ModuleLoader__.load({
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
           window.addEventListener('message', onMessage)
         }
-        if (typeof MutationObserver === 'function' && typeof document !== 'undefined' &&
-            document.documentElement && document.documentElement.nodeType === 1) {
+        if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
           try {
-            themeObserver = new MutationObserver(() => {
+            const syncTheme = () => {
               const css = readHostThemeDecls()
               if (css && box.iframe?.contentWindow?.postMessage) {
                 box.iframe.contentWindow.postMessage({ type: 'nvu:theme', token: box.token, css }, '*')
               }
-            })
-            themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
+            }
+            themeObserver = new MutationObserver(syncTheme)
+            if (document.documentElement && document.documentElement.nodeType === 1) {
+              themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
+            }
+            if (document.body && document.body.nodeType === 1) {
+              themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
+            }
           } catch {}
         }
         async function load() {

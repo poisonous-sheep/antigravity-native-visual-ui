@@ -43,11 +43,14 @@ jobs:
 
       - name: Package release assets and checksums
         id: pkg
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
         shell: pwsh
         run: |
           $ProgressPreference = 'SilentlyContinue'
           $manifest = Get-Content -Raw plugin.json | ConvertFrom-Json
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } elseif ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'v' + $manifest.version }
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } elseif ($env:TAG_INPUT) { $env:TAG_INPUT.Trim() } else { 'v' + $manifest.version }
+          if ($tag -notmatch '^v[0-9A-Za-z._-]+$') { throw "Invalid release tag format: $tag" }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
           $out = Join-Path $PWD 'release-assets'
@@ -69,9 +72,11 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.pkg.outputs.tag }}
         shell: pwsh
         run: |
-          $tag = '${{ steps.pkg.outputs.tag }}'
+          $tag = $env:RELEASE_TAG
+          if ($tag -notmatch '^v[0-9A-Za-z._-]+$') { throw "Invalid release tag format: $tag" }
           $files = Get-ChildItem -File release-assets | ForEach-Object { $_.FullName }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {

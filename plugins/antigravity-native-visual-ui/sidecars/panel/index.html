@@ -62,7 +62,7 @@
         <div class="sub">零额度质检 · 三端原生可视化控制</div>
       </div>
     </div>
-    <span id="ver" class="ver">v1.3.2</span>
+    <span id="ver" class="ver">v1.3.3</span>
   </div>
 
   <div class="card">
@@ -114,17 +114,26 @@
   let cur = null;
 
   async function api(route, body = {}) {
-    const res = await fetch(route, {
+    const useSidecar = !!(window.sidecar && typeof window.sidecar.fetch === 'function');
+    const headers = { 'Content-Type': 'application/json' };
+    if (!useSidecar && CSRF) headers['X-NVU-CSRF'] = CSRF;
+    const fetchFn = useSidecar ? window.sidecar.fetch.bind(window.sidecar) : window.fetch.bind(window);
+    const res = await fetchFn(route, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-NVU-CSRF': CSRF },
+      headers,
       body: JSON.stringify(body)
     });
-    return res.json();
+    let data = null;
+    try { data = await res.json(); } catch {}
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: (data && data.error) || ('HTTP ' + res.status) };
+    }
+    return data && typeof data === 'object' ? data : { ok: false, error: '无效的响应数据' };
   }
 
   function render() {
-    if (!cur) return;
-    document.getElementById('ver').textContent = 'v' + (cur.version || '1.3.2');
+    if (!cur || !cur.settings) return;
+    document.getElementById('ver').textContent = 'v' + (cur.version || '1.3.3');
     const s = cur.settings;
     document.querySelectorAll('#mode-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === s.mode));
     document.querySelectorAll('#height-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === s.heightMode));
@@ -184,22 +193,46 @@
   }
 
   async function save(patch) {
-    const r = await api('/api/settings', patch);
-    if (r.ok) { cur.settings = r.settings; render(); document.getElementById('toast').textContent = '设置已生效（下轮对话立即可用）'; }
+    if (!cur || !cur.settings) return;
+    try {
+      const r = await api('/api/settings', patch);
+      if (r && r.ok && r.settings) {
+        cur.settings = r.settings;
+        render();
+        document.getElementById('toast').textContent = '设置已生效（下轮对话立即可用）';
+      } else {
+        document.getElementById('toast').textContent = '保存失败：' + ((r && r.error) || '未知错误');
+      }
+    } catch (err) {
+      document.getElementById('toast').textContent = '保存异常：' + (err && err.message ? err.message : String(err));
+    }
   }
 
   async function load() {
-    cur = await api('/api/state');
-    render();
+    try {
+      const data = await api('/api/state');
+      if (!data || !data.ok || !data.settings) {
+        document.getElementById('toast').textContent = '状态加载失败：' + ((data && data.error) || '未知错误');
+        return;
+      }
+      cur = data;
+      render();
+    } catch (err) {
+      document.getElementById('toast').textContent = '状态加载异常：' + (err && err.message ? err.message : String(err));
+    }
   }
 
   document.querySelectorAll('#mode-seg button').forEach(b => { b.onclick = () => save({ mode: b.dataset.v }); });
   document.querySelectorAll('#height-seg button').forEach(b => { b.onclick = () => save({ heightMode: b.dataset.v }); });
-  document.getElementById('t-quality').onclick = () => save({ qualityGuard: !cur.settings.qualityGuard });
-  document.getElementById('t-broken').onclick = () => save({ brokenEmbedGuard: !cur.settings.brokenEmbedGuard });
-  document.getElementById('t-strict').onclick = () => save({ strictGuard: !cur.settings.strictGuard });
-  document.getElementById('t-motion').onclick = () => save({ reducedMotion: cur.settings.reducedMotion === 'reduce' ? 'auto' : 'reduce' });
-  document.getElementById('btn-reset').onclick = async () => { const r = await api('/api/reset-stats'); if (r.ok) { cur.history = r.history; render(); } };
+  document.getElementById('t-quality').onclick = () => { if (cur?.settings) save({ qualityGuard: !cur.settings.qualityGuard }); };
+  document.getElementById('t-broken').onclick = () => { if (cur?.settings) save({ brokenEmbedGuard: !cur.settings.brokenEmbedGuard }); };
+  document.getElementById('t-strict').onclick = () => { if (cur?.settings) save({ strictGuard: !cur.settings.strictGuard }); };
+  document.getElementById('t-motion').onclick = () => { if (cur?.settings) save({ reducedMotion: cur.settings.reducedMotion === 'reduce' ? 'auto' : 'reduce' }); };
+  document.getElementById('btn-reset').onclick = async () => {
+    if (!cur) return;
+    const r = await api('/api/reset-stats');
+    if (r && r.ok && r.history) { cur.history = r.history; render(); }
+  };
   document.getElementById('btn-refresh').onclick = () => load();
 
   load();

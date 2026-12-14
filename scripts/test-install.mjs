@@ -436,24 +436,46 @@ withSandbox(({ home, env, run, runJson }) => {
   run(['--target', 'dsh'])
   assert.ok(!fs.existsSync(lockPath))
 
+  // P2-7: Corrupt / empty lockfile recovers once past stale TTL (never deadlocks permanently).
+  save(lockPath, '')
+  const past = new Date(Date.now() - 60000)
+  fs.utimesSync(lockPath, past, past)
+  run(['--target', 'dsh'])
+  assert.ok(!fs.existsSync(lockPath))
+
   // Live lockfile blocks concurrent modification cleanly.
   save(lockPath, JSON.stringify({ pid: process.pid, token: 'active', action: 'install', createdAt: new Date().toISOString() }))
   run(['--target', 'dsh'], false)
   fs.unlinkSync(lockPath)
 
-  // Backup manifest & --restore recovers original AGENTS.md.
+  // P2-8: Backup manifest & --restore recovers original AGENTS.md AND removes newly created SKILL.md & receipt!
   const backupsDir = join(home, '.native-visual-ui-backups')
   const firstBackup = fs.readdirSync(backupsDir).sort()[0]
   run(['--target', 'codex', '--enable'])
   assert.ok(read(codexAgents).includes('native-visual-ui:begin'))
+  assert.ok(fs.existsSync(codexSkill))
   run(['--restore', join(backupsDir, firstBackup)])
   assert.equal(read(codexAgents), '# user header\n')
+  assert.ok(!fs.existsSync(codexSkill), 'P2-8 --restore must remove newly created SKILL.md')
+  assert.ok(!fs.existsSync(join(env.CODEX_HOME, '.native-visual-ui.json')), 'P2-8 --restore must remove newly created receipt')
 
-  // Antigravity disabled-flag drift can be repaired cleanly; custom edits stay protected.
+  // P2-9: schemaVersion <= 0 rejected as read_error; plugin.json disabled:"false" string treated as false (parity with EXE).
   const agPlugin = join(home, '.gemini/config/plugins/native-visual-ui/plugin.json')
+  const agReceipt = join(home, '.gemini/config/plugins/native-visual-ui/.native-visual-ui.json')
   const agHooks = join(home, '.gemini/config/plugins/native-visual-ui/hooks.json')
   const agSidecar = join(home, '.gemini/config/plugins/native-visual-ui/sidecars/panel/sidecar.json')
   run(['--target', 'antigravity'])
+  const origReceiptText = read(agReceipt)
+  const parsedRec = JSON.parse(origReceiptText)
+  save(agReceipt, JSON.stringify({ ...parsedRec, schemaVersion: 0 }, null, 2) + '\n')
+  assert.equal(runJson(['--status', '--target', 'antigravity']).hosts[0].state, 'read_error', 'P2-9 schemaVersion 0 must be read_error')
+  save(agReceipt, origReceiptText)
+  const parsedAg0 = JSON.parse(read(agPlugin))
+  save(agPlugin, JSON.stringify({ ...parsedAg0, disabled: 'false' }, null, 2) + '\n')
+  assert.equal(runJson(['--status', '--target', 'antigravity']).hosts[0].state, 'enabled', 'P2-9 string disabled:"false" must match EXE GetBool (false)')
+  save(agPlugin, JSON.stringify(parsedAg0, null, 2) + '\n')
+
+  // Antigravity disabled-flag drift can be repaired cleanly; custom edits stay protected.
   assert.equal(JSON.parse(read(agHooks))['native-visual-ui-guard'].enabled, true)
   assert.ok(fs.existsSync(agSidecar))
   // Disabling Antigravity synchronously disables hooks.json!

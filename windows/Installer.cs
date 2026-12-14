@@ -14,8 +14,8 @@ using System.Windows;
 
 [assembly: AssemblyTitle("Native Visual UI")]
 [assembly: AssemblyProduct("Native Visual UI")]
-[assembly: AssemblyVersion("1.3.2.0")]
-[assembly: AssemblyFileVersion("1.3.2.0")]
+[assembly: AssemblyVersion("1.3.3.0")]
+[assembly: AssemblyFileVersion("1.3.3.0")]
 
 internal enum HostState
 {
@@ -279,15 +279,40 @@ internal static class Installer
             };
             if (testHome != null)
             {
-                var env = start.EnvironmentVariables;
-                env["USERPROFILE"] = env["HOME"] = testHome;
-                env["CODEX_HOME"] = Path.Combine(testHome, ".codex");
-                env["DSH_HOME"] = Path.Combine(testHome, ".dsh");
-                env["APPDATA"] = env["LOCALAPPDATA"] = Path.Combine(testHome, "AppData");
-                env["PATH"] = "";
-                env["NVU_DSH_PROFILE"] = "desktop";
-                env.Remove("NODE_OPTIONS");
-                start.WorkingDirectory = testHome;
+                // .NET Framework ProcessStartInfo.EnvironmentVariables uses a case-insensitive
+                // StringDictionary and throws ArgumentException when the process environment
+                // contains case-colliding keys (e.g. NO_PROXY and no_proxy). Deduplicate safely.
+                var savedCaseCollisions = new List<KeyValuePair<string, string>>();
+                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+                {
+                    string k = entry.Key as string;
+                    if (k == null) continue;
+                    if (!seenKeys.Add(k))
+                    {
+                        savedCaseCollisions.Add(new KeyValuePair<string, string>(k, entry.Value as string));
+                        Environment.SetEnvironmentVariable(k, null);
+                    }
+                }
+                try
+                {
+                    var env = start.EnvironmentVariables;
+                    env["USERPROFILE"] = env["HOME"] = testHome;
+                    env["CODEX_HOME"] = Path.Combine(testHome, ".codex");
+                    env["DSH_HOME"] = Path.Combine(testHome, ".dsh");
+                    env["APPDATA"] = env["LOCALAPPDATA"] = Path.Combine(testHome, "AppData");
+                    env["PATH"] = "";
+                    env["NVU_DSH_PROFILE"] = "desktop";
+                    env.Remove("NODE_OPTIONS");
+                    start.WorkingDirectory = testHome;
+                }
+                finally
+                {
+                    foreach (KeyValuePair<string, string> kv in savedCaseCollisions)
+                    {
+                        Environment.SetEnvironmentVariable(kv.Key, kv.Value);
+                    }
+                }
             }
             using (Process process = Process.Start(start))
             {

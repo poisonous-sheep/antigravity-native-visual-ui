@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 
 const base = 'https://raw.githubusercontent.com/poisonous-sheep/antigravity-native-visual-ui/main'
 const repoSlug = 'poisonous-sheep/antigravity-native-visual-ui'
-const installerVersion = '1.3.2'
+const installerVersion = '1.3.3'
 const schemaVersion = 2
 const name = 'native-visual-ui'
 const skill = 'skills/native-visual-ui/SKILL.md'
@@ -774,7 +774,9 @@ function readReceipt(dir, host) {
   if (!isPlainObject(parsed) || parsed.host !== host || !isPlainObject(parsed.files)) {
     return { path: receiptPath, raw, record: null, error: 'Invalid install record at ' + receiptPath }
   }
-  if (parsed.schemaVersion !== undefined && (typeof parsed.schemaVersion !== 'number' || parsed.schemaVersion > schemaVersion)) {
+  if (parsed.schemaVersion !== undefined && (
+    !Number.isInteger(parsed.schemaVersion) || parsed.schemaVersion < 1 || parsed.schemaVersion > schemaVersion
+  )) {
     return { path: receiptPath, raw, record: null, error: 'Unsupported install record schema version ' + parsed.schemaVersion + ' at ' + receiptPath }
   }
   return { path: receiptPath, raw, record: parsed, error: null }
@@ -893,7 +895,7 @@ export function inspectHost(host, dir, env = process.env, detected = false) {
         addReason('invalid_manifest', 'Unexpected plugin.json identity.', manifestPath)
         return { host, dir, detected, state: 'read_error', canRepair: false, canUninstall: true, version, profile: null, reasons, warnings }
       }
-      if (Boolean(manifest.disabled) !== disabled) {
+      if ((manifest.disabled === true) !== disabled) {
         addReason('manifest_state_mismatch', 'plugin.json disabled flag does not match install record.', manifestPath)
         canRepair = true
       }
@@ -1354,6 +1356,7 @@ function isProcessAlive(pid) {
 function acquireLock(home, action) {
   const lockPath = join(home, '.native-visual-ui.lock')
   const token = randomUUID()
+  const staleTtlMs = Math.max(0, Number.parseInt(process.env.NVU_LOCK_STALE_MS || '30000', 10) || 30000)
   const payload = JSON.stringify({ pid: process.pid, token, action: action || 'install', createdAt: new Date().toISOString() }) + '\n'
   fs.mkdirSync(home, { recursive: true })
   for (let attempt = 0; attempt < 10; attempt++) {
@@ -1369,10 +1372,39 @@ function acquireLock(home, action) {
     } catch (err) {
       if (err.code !== 'EEXIST') throw err
       let holder = null
-      try { holder = JSON.parse(fs.readFileSync(lockPath, 'utf8')) } catch {}
-      if (holder && !isProcessAlive(holder.pid)) {
-        try { retryWinIo(() => fs.unlinkSync(lockPath)) } catch {}
-        continue
+      let mtimeMs = Date.now()
+      try {
+        const st = fs.statSync(lockPath)
+        mtimeMs = st.mtimeMs
+        const text = fs.readFileSync(lockPath, 'utf8')
+        if (text.trim()) holder = JSON.parse(text)
+      } catch {}
+      const deadHolder = holder && !isProcessAlive(holder.pid)
+      const expiredCorrupt = !holder && (Date.now() - mtimeMs >= staleTtlMs)
+      if (deadHolder || expiredCorrupt) {
+        // Atomically move the suspected stale lock aside before verifying and removing to avoid TOCTOU.
+        const stalePath = lockPath + '.stale.' + randomUUID()
+        let moved = false
+        try {
+          fs.renameSync(lockPath, stalePath)
+          moved = true
+        } catch {}
+        if (moved) {
+          let movedHolder = null
+          try {
+            const txt = fs.readFileSync(stalePath, 'utf8')
+            if (txt.trim()) movedHolder = JSON.parse(txt)
+          } catch {}
+          if (movedHolder && isProcessAlive(movedHolder.pid)) {
+            try { fs.linkSync(stalePath, lockPath) } catch {}
+            try { retryWinIo(() => fs.unlinkSync(stalePath)) } catch {}
+          } else {
+            try { retryWinIo(() => fs.unlinkSync(stalePath)) } catch {}
+            continue
+          }
+        } else {
+          continue
+        }
       }
       if (attempt < 9) {
         sleepSync(100)
@@ -1382,6 +1414,17 @@ function acquireLock(home, action) {
     }
   }
   throw Error('Could not acquire installer lock: ' + lockPath)
+}
+
+function pruneEmptyDirs(startDir, stopAt) {
+  let cur = resolve(startDir)
+  const limit = resolve(stopAt)
+  while (cur && !samePath(cur, limit) && cur.length > limit.length) {
+    try { fs.rmdirSync(cur) } catch { break }
+    const parent = dirname(cur)
+    if (samePath(parent, cur)) break
+    cur = parent
+  }
 }
 
 function runRestore(restoreDir, home, paths, jsonMode) {
@@ -1395,7 +1438,18 @@ function runRestore(restoreDir, home, paths, jsonMode) {
   }
   const changes = []
   for (const entry of manifest.files) {
-    if (!hosts.includes(entry.host) || typeof entry.rel !== 'string' || typeof entry.backupRel !== 'string') {
+    if (!hosts.includes(entry.host) || typeof entry.rel !== 'string') {
+      throw Error('Invalid backup entry in ' + manifestPath)
+    }
+    const targetFile = join(paths[entry.host].dir, entry.rel)
+    guardParents(targetFile, paths[entry.host].dir)
+    const old = readCurrent(targetFile)
+    if (entry.created === true && entry.backupRel === null) {
+      if (old === null) continue
+      changes.push({ host: entry.host, file: targetFile, old, data: null })
+      continue
+    }
+    if (typeof entry.backupRel !== 'string') {
       throw Error('Invalid backup entry in ' + manifestPath)
     }
     const backupFile = join(backupRoot, entry.backupRel)
@@ -1405,9 +1459,6 @@ function runRestore(restoreDir, home, paths, jsonMode) {
     if (entry.sha256 && hash(data) !== entry.sha256) {
       throw Error('Backup file checksum mismatch: ' + backupFile)
     }
-    const targetFile = join(paths[entry.host].dir, entry.rel)
-    guardParents(targetFile, paths[entry.host].dir)
-    const old = readCurrent(targetFile)
     if (old !== null && old.equals(data)) continue
     changes.push({ host: entry.host, file: targetFile, old, data })
   }
@@ -1418,6 +1469,9 @@ function runRestore(restoreDir, home, paths, jsonMode) {
       const mode = change.old ? fs.statSync(change.file).mode : 0o600
       apply({ ...change, mode }, createdDirs)
       applied.push({ ...change, mode })
+    }
+    for (const change of changes) {
+      if (change.data === null) pruneEmptyDirs(dirname(change.file), paths[change.host].dir)
     }
   } catch (error) {
     for (const item of applied.reverse()) {
@@ -1503,19 +1557,25 @@ async function main() {
     }
 
     const backups = join(home, '.native-visual-ui-backups', Date.now() + '-' + randomUUID())
+    const hasOverwrittenNonReceipt = changes.some(({ file, old }) => old !== null && !file.endsWith('.native-visual-ui.json'))
     const backupEntries = []
-    for (const { host, file, old } of changes) {
-      if (old === null || file.endsWith('.native-visual-ui.json')) continue
-      const rel = relative(paths[host].dir, file).replaceAll('\\', '/')
-      if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-        throw Error('Invalid backup relative path: ' + file)
+    if (hasOverwrittenNonReceipt) {
+      for (const { host, file, old } of changes) {
+        const rel = relative(paths[host].dir, file).replaceAll('\\', '/')
+        if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+          throw Error('Invalid backup relative path: ' + file)
+        }
+        if (old === null) {
+          backupEntries.push({ host, rel, backupRel: null, created: true })
+          continue
+        }
+        const backupRel = host + '/' + rel
+        const backup = join(backups, host, rel)
+        guardParents(backup, home)
+        fs.mkdirSync(dirname(backup), { recursive: true, mode: 0o700 })
+        fs.writeFileSync(backup, old, { flag: 'wx', mode: 0o600 })
+        backupEntries.push({ host, rel, backupRel, created: false, sha256: hash(old) })
       }
-      const backupRel = host + '/' + rel
-      const backup = join(backups, host, rel)
-      guardParents(backup, home)
-      fs.mkdirSync(dirname(backup), { recursive: true, mode: 0o700 })
-      fs.writeFileSync(backup, old, { flag: 'wx', mode: 0o600 })
-      backupEntries.push({ host, rel, backupRel, sha256: hash(old) })
     }
     const logLines = []
     const warnLines = []
@@ -1523,7 +1583,7 @@ async function main() {
     if (backupEntries.length > 0) {
       backupDir = backups
       const manifestData = JSON.stringify({
-        schemaVersion: 1,
+        schemaVersion: 2,
         createdAt: new Date().toISOString(),
         action: action || 'install',
         target,

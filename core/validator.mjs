@@ -6,10 +6,10 @@ import { resolve } from 'node:path'
 export const RULES = {
   E1_META_MISSING: { level: 'error', summary: 'Missing VISUAL_META JSON comment within first 25 lines' },
   E2_META_SCHEMA: { level: 'error', summary: 'Invalid VISUAL_META JSON or missing id/title/summary/elements(id,visual,meaning)/initialState' },
-  E3_JS_SYNTAX: { level: 'error', summary: 'Inline JavaScript syntax error' },
-  E4_FORBIDDEN_ASSET: { level: 'error', summary: 'Disallowed external CDN/request/tag or unsafe sandbox directive' },
+  E3_JS_SYNTAX: { level: 'error', summary: 'Inline JavaScript or JSON script syntax error' },
+  E4_FORBIDDEN_ASSET: { level: 'error', summary: 'Disallowed external CDN/request/tag/event handler or unsafe sandbox directive' },
   E5_VIEWPORT_COLLAPSE: { level: 'error', summary: 'Viewport-relative height (h-screen/min-h-screen/100vh/height:100%) collapses inline embeds' },
-  E6_ROOT_TOKEN_OVERRIDE: { level: 'error', summary: 'Redefining host semantic tokens on :root or referencing host-internal tokens' },
+  E6_ROOT_TOKEN_OVERRIDE: { level: 'error', summary: 'Redefining host semantic tokens on :root/html or referencing host-internal tokens' },
   E7_BROKEN_EMBED: { level: 'error', summary: '<agent-embed> points to a missing or empty local file' },
   W1_FONT_LT_12: { level: 'warn', summary: 'Text label font size smaller than 12px' },
   W2_CONTRAST_WHITE_WARN: { level: 'warn', summary: 'Hardcoded white text paired with --warning fill risks low contrast' },
@@ -20,40 +20,243 @@ export const RULES = {
 
 const ALLOWED_AG_TAILWIND = 'https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js'
 const META_RE = /<!--\s*VISUAL_META\s+([\s\S]*?)-->/
-const SCRIPT_TAG_RE = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi
+const URL_ATTRS = new Set(['src', 'href', 'xlink:href', 'action', 'formaction', 'poster', 'background', 'data', 'ping'])
+const DATA_ALLOWED_ATTRS = new Set(['src', 'poster'])
+const CLASSIC_JS_TYPES = new Set(['', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript'])
+const JSON_SCRIPT_TYPES = new Set(['application/json', 'application/ld+json', 'importmap', 'speculationrules'])
+const REGEX_PREV_KEYWORDS = new Set([
+  'return', 'case', 'throw', 'in', 'of', 'typeof', 'void', 'delete',
+  'new', 'else', 'do', 'await', 'yield', 'instanceof'
+])
+const CTRL_PAREN_KEYWORDS = new Set(['if', 'while', 'for', 'with', 'switch'])
+const STMT_BRACE_KEYWORDS = new Set(['else', 'try', 'finally', 'do'])
+const HOST_SEMANTIC_TOKEN_RE = /--(?:foreground|background|card|card-border|border|primary|accent|success|warning|error|muted-foreground|chart-[1-6])\s*:/i
 
 function normalizePath(p) {
   if (typeof p !== 'string') return ''
-  return p.replaceAll('\\', '/').replace(/^([A-Z]):/, (_, d) => d.toLowerCase() + ':').replace(/\/+$/, '')
+  const slash = p.replaceAll('\\', '/').replace(/\/+$/, '')
+  return /^[A-Za-z]:\//.test(slash) || /^[A-Za-z]:$/.test(slash) ? slash.toLowerCase() : slash
 }
 
 function isNonEmptyString(v) {
   return typeof v === 'string' && v.trim().length > 0
 }
 
-// Keep opening <script>/<style> tag attributes (e.g. <script src=...>) while removing inner code/CSS bodies
-// so JS variable assignments like `const src = "R1"` or `let action = "retry"` never false-positive as HTML attrs.
-export function stripScriptAndStyleBodies(html) {
-  if (typeof html !== 'string') return ''
-  return html
-    .replace(/<script\b([^>]*)>[\s\S]*?<\/script\s*>/gi, '<script$1></script>')
-    .replace(/<style\b([^>]*)>[\s\S]*?<\/style\s*>/gi, '<style$1></style>')
+// Quote-aware HTML scanner: never truncates a tag on `>` inside quoted attribute values
+// (e.g. `<img alt=">" src="https://evil.example/x.png">`), and cleanly separates
+// `<script>` and `<style>` bodies from HTML markup tags.
+export function scanHtmlDocument(html) {
+  const text = typeof html === 'string' ? html : ''
+  const tags = []
+  const scripts = []
+  const styles = []
+  let markup = ''
+  let i = 0
+  const len = text.length
+
+  while (i < len) {
+    const lt = text.indexOf('<', i)
+    if (lt < 0) {
+      markup += text.slice(i)
+      break
+    }
+    markup += text.slice(i, lt)
+    i = lt
+
+    // HTML comment
+    if (text.startsWith('<!--', i)) {
+      const end = text.indexOf('-->', i + 4)
+      const nextIdx = end < 0 ? len : end + 3
+      markup += text.slice(i, nextIdx)
+      i = nextIdx
+      continue
+    }
+    // Closing tag / declaration / processing instruction
+    const ch1 = text[i + 1] || ''
+    if (ch1 === '/' || ch1 === '!' || ch1 === '?') {
+      let j = i + 2
+      let quote = ''
+      while (j < len) {
+        const c = text[j]
+        if (quote) {
+          if (c === quote) quote = ''
+        } else if (c === '"' || c === "'") {
+          quote = c
+        } else if (c === '>') {
+          j++
+          break
+        }
+        j++
+      }
+      markup += text.slice(i, j)
+      i = j
+      continue
+    }
+    if (!/[A-Za-z]/.test(ch1)) {
+      markup += '<'
+      i++
+      continue
+    }
+
+    // Opening tag name
+    let j = i + 1
+    while (j < len && /[A-Za-z0-9:-]/.test(text[j])) j++
+    const tagName = text.slice(i + 1, j).toLowerCase()
+    const attrs = []
+    const attrMap = Object.create(null)
+    let selfClosing = false
+
+    // Parse attributes respecting quoted strings (so `>` inside quotes never ends the tag)
+    while (j < len) {
+      while (j < len && /\s/.test(text[j])) j++
+      if (j >= len) break
+      if (text[j] === '>') { j++; break }
+      if (text[j] === '/' && text[j + 1] === '>') { selfClosing = true; j += 2; break }
+      if (text[j] === '/') { j++; continue }
+
+      const nameStart = j
+      while (j < len && !/[\s=/>"']/.test(text[j])) j++
+      if (j === nameStart) { j++; continue }
+      const attrName = text.slice(nameStart, j).toLowerCase()
+      while (j < len && /\s/.test(text[j])) j++
+      let attrVal = ''
+      if (text[j] === '=') {
+        j++
+        while (j < len && /\s/.test(text[j])) j++
+        if (text[j] === '"' || text[j] === "'") {
+          const q = text[j++]
+          const valStart = j
+          while (j < len && text[j] !== q) j++
+          attrVal = text.slice(valStart, j)
+          if (j < len && text[j] === q) j++
+        } else {
+          const valStart = j
+          while (j < len && !/[\s>]/.test(text[j])) j++
+          attrVal = text.slice(valStart, j)
+        }
+      }
+      attrs.push({ name: attrName, value: attrVal })
+      if (!(attrName in attrMap)) attrMap[attrName] = attrVal
+    }
+
+    const openTagText = text.slice(i, j)
+    tags.push({ tag: tagName, attrs, attrMap, raw: openTagText })
+    markup += openTagText
+    i = j
+
+    if (!selfClosing && (tagName === 'script' || tagName === 'style')) {
+      const closeRe = tagName === 'script' ? /<\/script\s*>/gi : /<\/style\s*>/gi
+      closeRe.lastIndex = i
+      const closeMatch = closeRe.exec(text)
+      const bodyEnd = closeMatch ? closeMatch.index : len
+      const bodyText = text.slice(i, bodyEnd)
+      if (tagName === 'script') {
+        scripts.push({ attrs, attrMap, code: bodyText })
+      } else {
+        styles.push({ attrs, attrMap, css: bodyText })
+      }
+      if (closeMatch) {
+        markup += closeMatch[0]
+        i = closeMatch.index + closeMatch[0].length
+      } else {
+        i = len
+      }
+    }
+  }
+
+  return { tags, scripts, styles, markup }
 }
 
-const REGEX_PREV_KEYWORDS = new Set([
-  'return', 'case', 'throw', 'in', 'of', 'typeof', 'void', 'delete',
-  'new', 'else', 'do', 'await', 'yield', 'instanceof'
-])
+export function stripScriptAndStyleBodies(html) {
+  return scanHtmlDocument(html).markup
+}
+
+// Parse srcset candidate URLs without breaking on the comma inside `data:...;base64,AAAA`.
+export function extractSrcsetUrls(raw) {
+  if (typeof raw !== 'string') return []
+  const urls = []
+  let i = 0
+  const len = raw.length
+  while (i < len) {
+    while (i < len && /[\s,]/.test(raw[i])) i++
+    if (i >= len) break
+    const start = i
+    if (/^data:/i.test(raw.slice(i))) {
+      // Consume `data:<mediatype>,` then payload up to whitespace or next comma
+      const comma = raw.indexOf(',', i)
+      if (comma >= 0) {
+        i = comma + 1
+        while (i < len && !/[\s,]/.test(raw[i])) i++
+      } else {
+        while (i < len && !/\s/.test(raw[i])) i++
+      }
+    } else {
+      while (i < len && !/[\s,]/.test(raw[i])) i++
+    }
+    const url = raw.slice(start, i).trim()
+    if (url) urls.push(url)
+    // Skip optional descriptor (`1x`, `200w`, etc.) up to next comma
+    while (i < len && raw[i] !== ',') i++
+    if (i < len && raw[i] === ',') i++
+  }
+  return urls
+}
+
+function stripJsCommentsOnly(code) {
+  if (typeof code !== 'string' || !code) return ''
+  let out = ''
+  let i = 0
+  const len = code.length
+  while (i < len) {
+    const ch = code[i]
+    const next = code[i + 1]
+    if (ch === '/' && next === '/') {
+      i += 2
+      while (i < len && code[i] !== '\n') i++
+      out += ' '
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i += 2
+      while (i < len && !(code[i] === '*' && code[i + 1] === '/')) i++
+      i = Math.min(len, i + 2)
+      out += ' '
+      continue
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const q = ch
+      out += ch
+      i++
+      while (i < len) {
+        if (code[i] === '\\') { out += code.slice(i, i + 2); i += 2; continue }
+        out += code[i]
+        if (code[i] === q) { i++; break }
+        i++
+      }
+      continue
+    }
+    out += ch
+    i++
+  }
+  return out
+}
 
 // Strip JS string literals, template text (preserving ${...} expressions), regex literals, and comments
-// so prose descriptions mentioning "window.parent" or "fetch()" do not trigger E4_FORBIDDEN_ASSET.
+// with proper postfix `++`/`--` and statement-block `}` tracking so:
+// - `if (true) {} /fetch()/.test("")` treats `/fetch()/` as a regex (no false positive),
+// - `let x = 1; x++ / fetch("https://evil") / 2` treats `/` as division (real fetch caught!).
 export function stripJsStringsAndComments(code) {
   if (typeof code !== 'string' || !code) return ''
   let out = ''
   let i = 0
   const len = code.length
   let canRegex = true
+  let prevWasValue = false
+  let prevWord = ''
+  let prevTokenKind = 'start' // 'start' | 'stmtEnd' | 'exprOp' | 'value' | 'ctrlParen' | 'stmtKw' | 'fnSig'
   const tplBraceStack = []
+  const parenStack = []
+  const braceStack = []
 
   while (i < len) {
     const ch = code[i]
@@ -85,6 +288,9 @@ export function stripJsStringsAndComments(code) {
       }
       out += '""'
       canRegex = false
+      prevWasValue = true
+      prevWord = ''
+      prevTokenKind = 'value'
       continue
     }
     // Template literal
@@ -99,45 +305,47 @@ export function stripJsStringsAndComments(code) {
           out += ' ('
           tplBraceStack.push(0)
           canRegex = true
+          prevWasValue = false
+          prevWord = ''
+          prevTokenKind = 'exprOp'
           break
         }
         i++
       }
-      if (!tplBraceStack.length) canRegex = false
-      continue
-    }
-    // Resume template literal after matching `}` of `${...}`
-    if (ch === '}' && tplBraceStack.length > 0) {
-      if (tplBraceStack[tplBraceStack.length - 1] === 0) {
-        tplBraceStack.pop()
-        out += ') '
-        i++
-        while (i < len) {
-          if (code[i] === '\\') { i += 2; continue }
-          if (code[i] === '`') { i++; break }
-          if (code[i] === '$' && code[i + 1] === '{') {
-            i += 2
-            out += ' ('
-            tplBraceStack.push(0)
-            canRegex = true
-            break
-          }
-          i++
-        }
-        if (!tplBraceStack.length) canRegex = false
-        continue
+      if (!tplBraceStack.length) {
+        canRegex = false
+        prevWasValue = true
+        prevWord = ''
+        prevTokenKind = 'value'
       }
-      tplBraceStack[tplBraceStack.length - 1]--
-      out += ch
-      canRegex = false
-      i++
       continue
     }
-    if (ch === '{' && tplBraceStack.length > 0) {
-      tplBraceStack[tplBraceStack.length - 1]++
-      out += ch
-      canRegex = true
+    // Template interpolation brace handling
+    if (ch === '}' && tplBraceStack.length > 0 && tplBraceStack[tplBraceStack.length - 1] === 0) {
+      tplBraceStack.pop()
+      out += ') '
       i++
+      while (i < len) {
+        if (code[i] === '\\') { i += 2; continue }
+        if (code[i] === '`') { i++; break }
+        if (code[i] === '$' && code[i + 1] === '{') {
+          i += 2
+          out += ' ('
+          tplBraceStack.push(0)
+          canRegex = true
+          prevWasValue = false
+          prevWord = ''
+          prevTokenKind = 'exprOp'
+          break
+        }
+        i++
+      }
+      if (!tplBraceStack.length) {
+        canRegex = false
+        prevWasValue = true
+        prevWord = ''
+        prevTokenKind = 'value'
+      }
       continue
     }
     // Regex literal
@@ -155,34 +363,246 @@ export function stripJsStringsAndComments(code) {
       while (i < len && /[a-z]/i.test(code[i])) i++
       out += ' /r/ '
       canRegex = false
+      prevWasValue = true
+      prevWord = ''
+      prevTokenKind = 'value'
+      continue
+    }
+    // Postfix / prefix `++` and `--`
+    if ((ch === '+' && next === '+') || (ch === '-' && next === '-')) {
+      out += ch + next
+      i += 2
+      if (prevWasValue) {
+        canRegex = false
+        prevWasValue = true
+        prevTokenKind = 'value'
+      } else {
+        canRegex = true
+        prevWasValue = false
+        prevTokenKind = 'exprOp'
+      }
+      prevWord = ''
+      continue
+    }
+    // Arrow `=>`
+    if (ch === '=' && next === '>') {
+      out += '=>'
+      i += 2
+      canRegex = true
+      prevWasValue = false
+      prevWord = ''
+      prevTokenKind = 'fnSig'
       continue
     }
     // Identifier / keyword
     if (/[A-Za-z_$]/.test(ch)) {
-      let start = i
+      const start = i
       i++
       while (i < len && /[A-Za-z0-9_$]/.test(code[i])) i++
       const word = code.slice(start, i)
       out += word
-      canRegex = REGEX_PREV_KEYWORDS.has(word)
+      prevWord = word
+      if (REGEX_PREV_KEYWORDS.has(word)) {
+        canRegex = true
+        prevWasValue = false
+        prevTokenKind = STMT_BRACE_KEYWORDS.has(word) ? 'stmtKw' : 'exprOp'
+      } else if (STMT_BRACE_KEYWORDS.has(word)) {
+        canRegex = true
+        prevWasValue = false
+        prevTokenKind = 'stmtKw'
+      } else if (word === 'function' || word === 'class') {
+        canRegex = false
+        prevWasValue = false
+        prevTokenKind = 'fnSig'
+      } else {
+        canRegex = false
+        prevWasValue = true
+        prevTokenKind = 'value'
+      }
       continue
     }
-    // Whitespace preserves canRegex
+    // Number
+    if (/[0-9]/.test(ch)) {
+      const start = i
+      i++
+      while (i < len && /[0-9a-fA-FxXoObB._eEn]/.test(code[i])) i++
+      out += code.slice(start, i)
+      canRegex = false
+      prevWasValue = true
+      prevWord = ''
+      prevTokenKind = 'value'
+      continue
+    }
+    // Whitespace preserves parser state
     if (/\s/.test(ch)) {
       out += ch
       i++
       continue
     }
-    // Punctuation / operators
-    out += ch
-    if ('([{,;:?!=+*%&|^~<>'.includes(ch) || (ch === '-' && next !== '-')) {
+    // Parentheses
+    if (ch === '(') {
+      const isCtrl = CTRL_PAREN_KEYWORDS.has(prevWord)
+      parenStack.push(isCtrl ? 'ctrl' : 'expr')
+      out += ch
       canRegex = true
-    } else if (')]}.'.includes(ch) || /[0-9]/.test(ch)) {
-      canRegex = false
+      prevWasValue = false
+      prevWord = ''
+      prevTokenKind = 'exprOp'
+      i++
+      continue
     }
+    if (ch === ')') {
+      const kind = parenStack.pop() || 'expr'
+      out += ch
+      if (kind === 'ctrl') {
+        canRegex = true
+        prevWasValue = false
+        prevTokenKind = 'ctrlParen'
+      } else {
+        canRegex = false
+        prevWasValue = true
+        prevTokenKind = 'value'
+      }
+      prevWord = ''
+      i++
+      continue
+    }
+    // Braces
+    if (ch === '{') {
+      if (tplBraceStack.length > 0) tplBraceStack[tplBraceStack.length - 1]++
+      const isStmt = prevTokenKind === 'start' || prevTokenKind === 'stmtEnd' ||
+        prevTokenKind === 'ctrlParen' || prevTokenKind === 'stmtKw' || prevTokenKind === 'fnSig'
+      braceStack.push(isStmt ? 'stmt' : 'expr')
+      out += ch
+      canRegex = true
+      prevWasValue = false
+      prevWord = ''
+      prevTokenKind = 'stmtEnd'
+      i++
+      continue
+    }
+    if (ch === '}') {
+      if (tplBraceStack.length > 0) tplBraceStack[tplBraceStack.length - 1]--
+      const kind = braceStack.pop() || 'stmt'
+      out += ch
+      if (kind === 'stmt') {
+        canRegex = true
+        prevWasValue = false
+        prevTokenKind = 'stmtEnd'
+      } else {
+        canRegex = false
+        prevWasValue = true
+        prevTokenKind = 'value'
+      }
+      prevWord = ''
+      i++
+      continue
+    }
+    // Other punctuation / operators
+    out += ch
+    if (ch === ';') {
+      canRegex = true
+      prevWasValue = false
+      prevTokenKind = 'stmtEnd'
+    } else if ('[,:?!=+*%&|^~<>-'.includes(ch)) {
+      canRegex = true
+      prevWasValue = false
+      prevTokenKind = 'exprOp'
+    } else if (']'.includes(ch)) {
+      canRegex = false
+      prevWasValue = true
+      prevTokenKind = 'value'
+    } else if (ch === '.') {
+      canRegex = false
+      prevWasValue = false
+      prevTokenKind = 'exprOp'
+    }
+    prevWord = ''
     i++
   }
   return out
+}
+
+// Parse CSS rules (flattening @media/@supports blocks) into { selectors: string[], decls: string }.
+function extractCssRules(css) {
+  const clean = String(css || '').replace(/\/\*[\s\S]*?\*\//g, ' ')
+  const rules = []
+  let i = 0
+  const len = clean.length
+
+  function parseBlock(endAtBrace) {
+    while (i < len) {
+      while (i < len && /\s/.test(clean[i])) i++
+      if (i >= len) break
+      if (clean[i] === '}') {
+        if (endAtBrace) { i++; return }
+        i++
+        continue
+      }
+      const headerStart = i
+      let quote = ''
+      while (i < len) {
+        const c = clean[i]
+        if (quote) {
+          if (c === '\\') { i += 2; continue }
+          if (c === quote) quote = ''
+        } else if (c === '"' || c === "'") {
+          quote = c
+        } else if (c === '{' || c === ';' || c === '}') {
+          break
+        }
+        i++
+      }
+      const header = clean.slice(headerStart, i).trim()
+      if (i >= len) break
+      if (clean[i] === ';') { i++; continue }
+      if (clean[i] === '}') {
+        if (endAtBrace) { i++; return }
+        i++
+        continue
+      }
+      i++ // consume '{'
+      if (/^@(?:media|supports|layer|container|document)\b/i.test(header)) {
+        parseBlock(true)
+        continue
+      }
+      const bodyStart = i
+      let depth = 1
+      quote = ''
+      while (i < len && depth > 0) {
+        const c = clean[i]
+        if (quote) {
+          if (c === '\\') { i += 2; continue }
+          if (c === quote) quote = ''
+        } else if (c === '"' || c === "'") {
+          quote = c
+        } else if (c === '{') {
+          depth++
+        } else if (c === '}') {
+          depth--
+          if (depth === 0) break
+        }
+        i++
+      }
+      const decls = clean.slice(bodyStart, i)
+      if (i < len && clean[i] === '}') i++
+      if (header && !header.startsWith('@')) {
+        const selectors = header.split(',').map(s => s.trim()).filter(Boolean)
+        rules.push({ selectors, decls })
+      }
+    }
+  }
+
+  parseBlock(false)
+  return rules
+}
+
+function isAllowedUrl(raw, { allowTailwind = false, allowData = true } = {}) {
+  const u = String(raw || '').trim()
+  if (!u || u.startsWith('#')) return true
+  if (allowData && /^data:/i.test(u)) return true
+  if (allowTailwind && u === ALLOWED_AG_TAILWIND) return true
+  return false
 }
 
 export function isVisualHtmlCandidate(filePath, html = '', context = {}) {
@@ -271,86 +691,163 @@ export function validateVisualHtml(html, options = {}) {
     body = text.slice(metaRes.headerLength)
   }
 
-  // E3: Inline JavaScript syntax check & collect scripts
-  const scripts = []
-  SCRIPT_TAG_RE.lastIndex = 0
-  let m
-  while ((m = SCRIPT_TAG_RE.exec(text)) !== null) {
-    const attrs = m[1] || ''
-    const srcMatch = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(attrs)
-    if (srcMatch) {
-      const src = srcMatch[1].trim()
-      if (!(allowTailwind && src === ALLOWED_AG_TAILWIND)) {
-        pushError('E4_FORBIDDEN_ASSET', 'Disallowed external script src: ' + src)
+  // Quote-aware parse of tags, scripts, and styles.
+  const doc = scanHtmlDocument(body)
+  const executableScripts = []
+
+  // E3: Inline JavaScript / JSON script check by <script type="...">
+  for (const s of doc.scripts) {
+    if ('src' in s.attrMap) continue // external src handled in tag pass below
+    const rawType = (s.attrMap.type || '').trim().toLowerCase().split(';')[0].trim()
+    const code = s.code || ''
+    if (JSON_SCRIPT_TYPES.has(rawType)) {
+      try { JSON.parse(code) }
+      catch (err) { pushError('E3_JS_SYNTAX', 'Invalid JSON inside <script type="' + rawType + '">: ' + err.message) }
+      continue
+    }
+    if (rawType === 'module') {
+      executableScripts.push(code)
+      // Disallow remote ESM imports (`import ... from "https://..."` / `"//..."`).
+      if (/\b(?:import|export)\b[^;\n]*\bfrom\s*["'](?:https?:|\/\/)/i.test(stripJsCommentsOnly(code)) ||
+          /\bimport\s*\(\s*["'](?:https?:|\/\/)/i.test(stripJsCommentsOnly(code))) {
+        pushError('E4_FORBIDDEN_ASSET', 'Remote module import is disallowed.')
       }
       continue
     }
-    const code = m[2] || ''
-    scripts.push(code)
+    if (!CLASSIC_JS_TYPES.has(rawType)) {
+      // Non-JS template/data script (e.g. text/template, text/html, text/plain)
+      continue
+    }
+    executableScripts.push(code)
     try {
       new Function(code)
     } catch (err) {
       pushError('E3_JS_SYNTAX', 'Inline script syntax error: ' + err.message)
     }
   }
-  const allScript = scripts.join('\n')
-  const codeOnly = stripJsStringsAndComments(allScript)
-  const markup = stripScriptAndStyleBodies(body)
 
-  // E4: External assets, network APIs, unsafe tags/sandbox (scanned on HTML tag markup, never JS vars/strings)
-  for (const [tag] of markup.matchAll(/<[a-z][a-z0-9:-]*\b[^>]*>/gi)) {
-    for (const attr of tag.matchAll(/\b(?:src|href|action|poster|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
-      const u = (attr[1] ?? attr[2] ?? attr[3] ?? '').trim()
-      if (!u || u.startsWith('#') || u.startsWith('data:')) continue
-      if (allowTailwind && u === ALLOWED_AG_TAILWIND) continue
-      pushError('E4_FORBIDDEN_ASSET', 'Disallowed external or attribute URL: ' + u)
+  const allScript = executableScripts.join('\n')
+  const commentFreeScript = stripJsCommentsOnly(allScript)
+  const codeOnly = stripJsStringsAndComments(allScript)
+  const allStyleRaw = doc.styles.map(s => s.css).join('\n')
+  const allStyle = allStyleRaw.replace(/\/\*[\s\S]*?\*\//g, ' ')
+  const inlineStyles = []
+
+  // E4 + E5 (class/inline-style) + E6 (inline-style): inspect parsed HTML tags & attributes
+  for (const item of doc.tags) {
+    const tag = item.tag
+    if ((host === 'dsh' || host === 'offline') &&
+        ['iframe', 'base', 'embed', 'object', 'form', 'frame', 'link'].includes(tag)) {
+      pushError('E4_FORBIDDEN_ASSET', 'Disallowed embedded/external HTML tag <' + tag + '> in dsh/offline preview.')
+    }
+    if (tag === 'link' && /stylesheet/i.test(item.attrMap.rel || '')) {
+      pushError('E4_FORBIDDEN_ASSET', 'External stylesheets are not allowed.')
+    }
+    if (tag === 'meta' && 'http-equiv' in item.attrMap) {
+      const eq = String(item.attrMap['http-equiv'] || '').trim().toLowerCase()
+      if (host === 'dsh' || host === 'offline' || eq === 'refresh') {
+        pushError('E4_FORBIDDEN_ASSET', 'Disallowed <meta http-equiv="' + eq + '"> in preview HTML.')
+      }
+    }
+
+    for (const { name: attrName, value: attrVal } of item.attrs) {
+      if (/^on[a-z]+$/.test(attrName)) {
+        pushError('E4_FORBIDDEN_ASSET', 'Inline event handler attribute "' + attrName + '" is disallowed.')
+        continue
+      }
+      if (attrName === 'srcdoc') {
+        pushError('E4_FORBIDDEN_ASSET', 'Disallowed srcdoc attribute.')
+        continue
+      }
+      if (attrName === 'sandbox' && /\b(?:allow-same-origin|allow-popups)\b/i.test(attrVal)) {
+        pushError('E4_FORBIDDEN_ASSET', 'Unsafe iframe sandbox directive detected.')
+        continue
+      }
+      if (attrName === 'srcset') {
+        for (const candidate of extractSrcsetUrls(attrVal)) {
+          if (!isAllowedUrl(candidate, { allowTailwind: false, allowData: true })) {
+            pushError('E4_FORBIDDEN_ASSET', 'Disallowed external URL in srcset: ' + candidate)
+          }
+        }
+        continue
+      }
+      if (URL_ATTRS.has(attrName)) {
+        const ok = isAllowedUrl(attrVal, {
+          allowTailwind: allowTailwind && tag === 'script' && attrName === 'src',
+          allowData: DATA_ALLOWED_ATTRS.has(attrName)
+        })
+        if (!ok) {
+          pushError('E4_FORBIDDEN_ASSET', 'Disallowed external or attribute URL (' + attrName + '): ' + attrVal.trim())
+        }
+        continue
+      }
+      if (attrName === 'class' && /\b(?:h-screen|min-h-screen)\b/.test(attrVal)) {
+        pushError('E5_VIEWPORT_COLLAPSE', 'Avoid h-screen / min-h-screen in inline visuals; it collapses the iframe.')
+        continue
+      }
+      if (attrName === 'style') {
+        inlineStyles.push(attrVal)
+      }
     }
   }
-  const cssUrls = [...body.matchAll(/url\(\s*["']?(https?:[^)"']+)["']?\s*\)/gi)]
-  for (const [, u] of cssUrls) {
-    pushError('E4_FORBIDDEN_ASSET', 'Disallowed remote CSS url(): ' + u)
-  }
-  if (/<link\b[^>]*rel\s*=\s*["']stylesheet["']/i.test(markup) || /@import\s+url\(/i.test(body)) {
+
+  // CSS E4: @import (both url(...) and string form) and external url(...) in <style> + inline style=""
+  const combinedCss = allStyle + '\n' + inlineStyles.join('\n')
+  if (/@import\s+(?:url\s*\(|["'])/i.test(combinedCss)) {
     pushError('E4_FORBIDDEN_ASSET', 'External stylesheets and @import are not allowed.')
   }
-  if (/\b(?:fetch\s*\(|new\s+XMLHttpRequest\b|new\s+WebSocket\b|new\s+EventSource\b|navigator\.sendBeacon\b|window\.parent\b|window\.top\b)/.test(codeOnly)) {
-    pushError('E4_FORBIDDEN_ASSET', 'Network requests or parent/top window access are disallowed.')
-  }
-  if (host === 'dsh' || host === 'offline') {
-    if (/<(?:iframe|base|embed|object|form|frame|link)\b/i.test(markup)) {
-      pushError('E4_FORBIDDEN_ASSET', 'Disallowed embedded/external HTML tag in dsh/offline preview.')
+  for (const m of combinedCss.matchAll(/url\(\s*([^)]+)\)/gi)) {
+    const u = m[1].trim().replace(/^["']|["']$/g, '').trim()
+    if (!isAllowedUrl(u, { allowTailwind: false, allowData: true })) {
+      pushError('E4_FORBIDDEN_ASSET', 'Disallowed remote CSS url(): ' + u)
     }
-    if (/<meta\b[^>]*http-equiv/i.test(markup)) {
-      pushError('E4_FORBIDDEN_ASSET', 'Disallowed <meta http-equiv> in dsh/offline preview (CSP is injected by host).')
-    }
-  }
-  if (/\b(?:allow-same-origin|allow-popups)\b/i.test(markup)) {
-    pushError('E4_FORBIDDEN_ASSET', 'Unsafe iframe sandbox directive detected.')
   }
 
-  // E5: Viewport collapse traps
-  if (/\b(?:h-screen|min-h-screen)\b/.test(body) || /\bheight\s*:\s*100(?:vh|dvh|svh)\b/i.test(body) || /min-height\s*:\s*100(?:vh|dvh|svh)\b/i.test(body)) {
-    pushError('E5_VIEWPORT_COLLAPSE', 'Avoid h-screen / min-h-screen / 100vh in inline visuals; it collapses the iframe.')
-  }
-  if (/(?:html|body)\s*\{[^}]*\bheight\s*:\s*100%/i.test(body)) {
-    pushError('E5_VIEWPORT_COLLAPSE', 'Avoid height: 100% on html/body in inline visuals.')
+  // JS E4: forbidden network, navigation, dynamic bracket access, and parent/top access
+  if (/\b(?:fetch\s*\(|new\s+XMLHttpRequest\b|new\s+WebSocket\b|new\s+EventSource\b|navigator\.sendBeacon\b|window\.parent\b|window\.top\b|window\.open\s*\(|new\s+(?:window\.)?Image\s*\()/.test(codeOnly) ||
+      /\b(?:window\.)?location\s*(?:\.\s*(?:href|assign|replace)\b|=)/.test(codeOnly) ||
+      /\b(?:window|self|globalThis)\s*\[\s*["'`]\s*(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|open|location|parent|top)\s*["'`]\s*\]/.test(commentFreeScript)) {
+    pushError('E4_FORBIDDEN_ASSET', 'Network requests, navigation, or parent/top window access are disallowed.')
   }
 
-  // E6: Antigravity :root token overrides & host-internal tokens
-  if (host === 'antigravity') {
-    if (/:root\s*\{[^}]*--(?:foreground|background|card|card-border|border|primary|accent|success|warning|error|muted-foreground|chart-[1-6])\b/i.test(body)) {
-      pushError('E6_ROOT_TOKEN_OVERRIDE', 'Never redefine host semantic CSS variables inside :root.')
+  // CSS E5 & E6: inspect parsed <style> rules + inline styles only (never <script> strings!)
+  const cssRules = extractCssRules(allStyle)
+  let e5VhFlagged = false
+  let e5PctFlagged = false
+  let e6RootFlagged = false
+  let e6InternalFlagged = false
+
+  if (/\b(?:min-)?height\s*:\s*100(?:vh|dvh|svh)\b/i.test(combinedCss)) {
+    e5VhFlagged = true
+    pushError('E5_VIEWPORT_COLLAPSE', 'Avoid 100vh/100dvh/100svh in inline visuals; it collapses the iframe.')
+  }
+  for (const rule of cssRules) {
+    if (!e5PctFlagged && /\bheight\s*:\s*100%/i.test(rule.decls) &&
+        rule.selectors.some(sel => /^(?:html|body)(?:$|\s|[:.#\[])/i.test(sel))) {
+      e5PctFlagged = true
+      pushError('E5_VIEWPORT_COLLAPSE', 'Avoid height: 100% on html/body in inline visuals.')
     }
-    if (/var\(\s*--(?:vscode|app)-/i.test(body)) {
-      pushError('E6_ROOT_TOKEN_OVERRIDE', 'Do not reference host-internal --vscode-* or --app-* variables.')
+    if (host === 'antigravity' && !e6RootFlagged && HOST_SEMANTIC_TOKEN_RE.test(rule.decls) &&
+        rule.selectors.some(sel => /^(?::root|html)(?:$|\s|[:.#\[])/i.test(sel))) {
+      e6RootFlagged = true
+      pushError('E6_ROOT_TOKEN_OVERRIDE', 'Never redefine host semantic CSS variables inside :root or html.')
     }
+  }
+  if (host === 'antigravity' && !e6InternalFlagged && /var\(\s*--(?:vscode|app)-/i.test(combinedCss)) {
+    e6InternalFlagged = true
+    pushError('E6_ROOT_TOKEN_OVERRIDE', 'Do not reference host-internal --vscode-* or --app-* variables.')
   }
 
   // W1: Font sizes < 12px in SVG attributes
   const smallSvgFonts = []
-  for (const [, rawSize] of body.matchAll(/font-size\s*=\s*["']\s*([0-9]+(?:\.[0-9]+)?)(?:px)?\s*["']/gi)) {
-    const n = Number(rawSize)
-    if (Number.isFinite(n) && n > 0 && n < 12) smallSvgFonts.push(n)
+  for (const item of doc.tags) {
+    const fsVal = item.attrMap['font-size']
+    if (!fsVal) continue
+    const m = /^\s*([0-9]+(?:\.[0-9]+)?)(?:px)?\s*$/i.exec(fsVal)
+    if (m) {
+      const n = Number(m[1])
+      if (Number.isFinite(n) && n > 0 && n < 12) smallSvgFonts.push(n)
+    }
   }
   if (smallSvgFonts.length > 0) {
     pushWarn('W1_FONT_LT_12', 'Found SVG font-size smaller than 12px: ' + [...new Set(smallSvgFonts)].join(', '))
@@ -359,7 +856,7 @@ export function validateVisualHtml(html, options = {}) {
   // W2: Hardcoded white text paired with --warning
   const hasWarningFill = /--warning/.test(body)
   const hasHardcodedWhiteOnWarn = hasWarningFill && (
-    /<text\b[^>]*fill\s*=\s*["'](?:#fff|#ffffff|white)["']/i.test(body) &&
+    doc.tags.some(t => t.tag === 'text' && /^(?:#fff|#ffffff|white)$/i.test((t.attrMap.fill || '').trim())) &&
     /pkt(?:Color|Tone)[\s\S]{0,160}--warning/.test(allScript)
   )
   if (hasHardcodedWhiteOnWarn) {
@@ -367,13 +864,13 @@ export function validateVisualHtml(html, options = {}) {
   }
 
   // W3: Raw emoji playback buttons
-  if (/<button\b[^>]*>[^<]*[▶⏸⏮⏭⏹🔁]/.test(body)) {
+  if (/<button\b[^>]*>[^<]*[▶⏸⏮⏭⏹🔁]/.test(doc.markup)) {
     pushWarn('W3_EMOJI_CONTROL', 'Replace raw emoji playback characters in buttons with crisp inline SVG icons.')
   }
 
   // W4: Motion lifecycle (IntersectionObserver & prefers-reduced-motion)
-  if (/\b(?:setInterval|requestAnimationFrame)\s*\(/.test(allScript)) {
-    if (!/\bIntersectionObserver\b/.test(allScript)) {
+  if (/\b(?:setInterval|requestAnimationFrame)\s*\(/.test(codeOnly)) {
+    if (!/\bIntersectionObserver\b/.test(codeOnly)) {
       pushWarn('W4_MOTION_LIFECYCLE', 'Animation loop found without IntersectionObserver offscreen pause.')
     }
     if (!/prefers-reduced-motion/.test(text)) {
@@ -381,10 +878,15 @@ export function validateVisualHtml(html, options = {}) {
     }
   }
 
-  // W5: Approximate inline height budget warning (only when explicit pixel heights clearly exceed budget)
+  // W5: Approximate inline height budget warning
   if (!options.standalone) {
-    const svgHeights = [...body.matchAll(/<svg\b[^>]*\bh-\[(\d+)px\]/gi)].map(r => Number(r[1]))
-    const totalSvgH = svgHeights.reduce((a, b) => a + b, 0)
+    let totalSvgH = 0
+    for (const item of doc.tags) {
+      if (item.tag !== 'svg') continue
+      const cls = item.attrMap.class || ''
+      const hm = /\bh-\[(\d+)px\]/.exec(cls)
+      if (hm) totalSvgH += Number(hm[1])
+    }
     if (totalSvgH > maxHeight + 40) {
       pushWarn('W5_SIZE_BUDGET', 'Explicit SVG height sum (' + totalSvgH + 'px) likely exceeds inline cap (' + maxHeight + 'px).')
     }
@@ -397,7 +899,7 @@ export function validateVisualHtml(html, options = {}) {
     meta,
     stats: {
       bytes,
-      scriptCount: scripts.length,
+      scriptCount: executableScripts.length,
       elapsedMs: Number((performance.now() - start).toFixed(2))
     }
   }

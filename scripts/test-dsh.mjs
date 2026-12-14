@@ -269,6 +269,9 @@ assert.equal(modIdx.checkPreviewPayload('<html>bad</html>').ok, false)
 
   for (const badHtml of [
     jsVarHtml.replace('</div>', '<img src="https://evil.example/a.png"></div>'),
+    jsVarHtml.replace('</div>', '<img alt=">" src="https://evil.example/a.png"></div>'),
+    jsVarHtml.replace('href="#top"', 'title=">" href="https://evil.example"'),
+    jsVarHtml.replace('</div>', '<div onclick="alert(1)"></div></div>'),
     jsVarHtml.replace('<script>', '<script src="vendor.js">'),
     jsVarHtml.replace('</div>', '<form action="/submit"></form></div>'),
     jsVarHtml.replace('href="#top"', 'href="https://evil.example"')
@@ -276,9 +279,94 @@ assert.equal(modIdx.checkPreviewPayload('<html>bad</html>').ok, false)
     assert.equal(modIdx.checkPreviewPayload(badHtml).ok, false, 'index.js must still block ' + badHtml)
     const badView = mount({ source: badHtml })
     await flush()
-    assert.equal(badView.render().length, 0, 'client.js must still block external HTML attrs')
+    assert.equal(badView.render().length, 0, 'client.js must still block external HTML attrs / quoted > bypass')
     badView.unmount()
   }
+
+  // P2-5: root viewport height (50vh / 100%) must be blocked in client.js to prevent resize feedback loops.
+  const vhHtml = jsVarHtml.replace('<body>', '<head><style>body { min-height: 50vh; }</style></head><body>')
+  const vhView = mount({ source: vhHtml })
+  await flush()
+  assert.equal(vhView.render().length, 0, 'P2-5 client.js must block body min-height: 50vh')
+  vhView.unmount()
+}
+
+// P2-6 regression: Windows full-path case mismatch (C:\Proj vs c:\proj) must match cleanly.
+{
+  const winFullCase = mount({
+    workspace: 'C:\\Proj\\SubDir',
+    presented: [{ path: 'c:\\proj\\subdir\\.native-visual-ui\\previews\\visual-a.html', seq: 7 }],
+    absolutePath: 'c:\\proj\\subdir\\.native-visual-ui\\previews\\visual-a.html'
+  })
+  await flush()
+  assert.equal(winFullCase.render().length, 1, 'P2-6 full Windows path case difference must normalize cleanly')
+  winFullCase.unmount()
+}
+
+// P2-4 & P2-5 regression: map real DeepSeek Harness --dsw-alias-* tokens + no double-counted paddingBottom!
+{
+  let mod, entry, Tail, cursor
+  const state = [], cleanup = [], blobs = new Map()
+  const React = {
+    createElement(type, props, ...children) { return { type, props: { ...props, children } } },
+    useState(initial) {
+      const i = cursor++
+      if (!(i in state)) state[i] = typeof initial === 'function' ? initial() : initial
+      return [state[i], value => { state[i] = value }]
+    },
+    useEffect(effect) {
+      const i = cursor++
+      if (!(i in cleanup)) cleanup[i] = effect()
+    }
+  }
+  class PreviewURL extends URL {
+    static createObjectURL(blob) { const u = 'blob:dsw-' + blobs.size; blobs.set(u, blob); return u }
+    static revokeObjectURL(u) { blobs.delete(u) }
+  }
+  const dswTokens = {
+    '--dsw-alias-bg-base': '#12131a',
+    '--dsw-alias-bg-layer-1': '#1c1f2b',
+    '--dsw-alias-label-primary': '#edf0ff',
+    '--dsw-alias-brand-primary': '#5b6cff'
+  }
+  const bodyEl = { tagName: 'BODY' }
+  runInNewContext(client, {
+    window: { __ModuleLoader__: { load({ factory }) { mod = factory(() => React) } } },
+    document: { documentElement: { style: { colorScheme: 'dark' } }, body: bodyEl },
+    getComputedStyle: () => ({
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      color: '',
+      colorScheme: 'dark',
+      getPropertyValue: k => dswTokens[k] || ''
+    }),
+    URL: PreviewURL, Blob, AbortController, TextDecoder, Uint8Array, Map
+  }, { filename: 'client.js' })
+  mod.apply({
+    slots: { inject: (_, b) => b(), register: (d, c) => { entry = d; Tail = c } },
+    configForms: { developerTools: { enabled: {} } },
+    remote: { workspaceFiles: { async readBytes() {
+      const data = new TextEncoder().encode(html)
+      return { ok: true, value: { absolutePath: preview, version: '1', offset: 0, eof: true, data, bytes: data.length } }
+    } } }
+  })
+  const props = {
+    ...entry.inject(sessionId), seq: 8, sessionId,
+    turn: { data: new Map([['deliverables', { presented: [{ path: preview, seq: 7 }] }]]) },
+    useSessions: s => s({ byId: { [sessionId]: { cwd } } }),
+    useInteractivePreview: s => s(true)
+  }
+  const collectFrames = n => Array.isArray(n) ? n.flatMap(collectFrames) : !n?.props ? [] :
+    typeof n.type === 'function' ? collectFrames(n.type(n.props)) : n.type === 'iframe' ? [n.props] : collectFrames(n.props.children)
+  const renderNow = () => { cursor = 0; return collectFrames(Tail(props)) }
+  renderNow()
+  await flush()
+  const blobText = await blobs.get(renderNow()[0].src).text()
+  assert.ok(blobText.includes('--background:#12131a'), 'P2-4 must map --dsw-alias-bg-base')
+  assert.ok(blobText.includes('--card:#1c1f2b'), 'P2-4 must map --dsw-alias-bg-layer-1')
+  assert.ok(blobText.includes('--foreground:#edf0ff'), 'P2-4 must map --dsw-alias-label-primary')
+  assert.ok(blobText.includes('--primary:#5b6cff'), 'P2-4 must map --dsw-alias-brand-primary')
+  assert.ok(!blobText.includes('paddingBottom'), 'P2-5 must not double-count paddingBottom in measure()')
+  cleanup.forEach(fn => fn?.())
 }
 
 // v1.3.2 regression: dark/light luminance theme synthesis when host exposes no --foreground tokens.
