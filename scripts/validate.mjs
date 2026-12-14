@@ -31,7 +31,9 @@ for (const file of ['install.ps1', 'install.sh']) {
 }
 includes('scripts/install.mjs', [raw, 'native-visual-ui:begin', 'native-visual-ui:end',
   'CODEX_HOME', 'DSH_HOME', '--target', '--uninstall', '--enable', '--disable', ...hosts])
-includes('windows/Installer.cs', ['--enable', '--disable', '--uninstall', ...hosts])
+includes('windows/Installer.cs', ['--smoke-test', ...hosts])
+includes('windows/Manager.cs', ['--enable', '--disable', '--uninstall'])
+includes('windows/Manager.xaml', ['CheckBox', 'Clients', 'History', 'Update'])
 includes('windows/build.ps1', ['filesFor', 'NativeVisualUI.exe', '--smoke-test'])
 const client = JSON.parse(read('adapters/dsh/client/package.json'))
 assert.equal(client.version, manifest.version)
@@ -110,5 +112,29 @@ for (const bad of ['<script src="vendor.js"></script>', '<script>const = 1</scri
   assert.throws(() => checkExample(sample + bad), Error, 'Missed invalid example: ' + bad)
 }
 assert.throws(() => checkExample(sample.replace('"id"', 'id')), /Invalid VISUAL_META/)
+
+// Validate Antigravity hooks.json, sidecar.json, and all 3 standalone built-in plugin packages.
+const hooksCfg = JSON.parse(read('hooks.json'))
+assert.ok(hooksCfg['native-visual-ui-guard']?.PreInvocation?.length)
+assert.ok(hooksCfg['native-visual-ui-guard']?.PostToolUse?.length)
+assert.ok(hooksCfg['native-visual-ui-guard']?.Stop?.length)
+const sidecarCfg = JSON.parse(read('sidecars/panel/sidecar.json'))
+assert.equal(sidecarCfg.has_web_ui, true)
+assert.equal(sidecarCfg.ui_config?.views?.[0]?.entrypoint, 'SIDECAR_UI_ENTRYPOINT_AUX_PANE')
+for (const pkgPath of [
+  'plugins/antigravity-native-visual-ui/plugin.json',
+  'plugins/antigravity-native-visual-ui/hooks.json',
+  'plugins/antigravity-native-visual-ui/sidecars/panel/sidecar.json',
+  'plugins/codex-native-visual-ui/.codex-plugin/plugin.json',
+  'plugins/codex-native-visual-ui/hooks.json',
+  'plugins/codex-native-visual-ui/scripts/check-visual.mjs',
+  'plugins/dsh-native-visual-ui/package.json',
+  'plugins/dsh-native-visual-ui/cordis.patch.yml',
+  'plugins/dsh-native-visual-ui/index.js',
+  'plugins/dsh-native-visual-ui/client.js'
+]) {
+  assert.ok(statSync(join(root, pkgPath)).size > 0, 'Missing standalone plugin artifact: ' + pkgPath)
+}
+
 console.log(JSON.stringify({ status: 'PASS', version: manifest.version,
-  ruleBytes: sizes, examples: [...ids] }, null, 2))
+  ruleBytes: sizes, examples: [...ids], plugins: ['antigravity-native-visual-ui', 'codex-native-visual-ui', 'dsh-native-visual-ui'] }, null, 2))

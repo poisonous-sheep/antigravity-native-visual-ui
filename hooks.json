@@ -1,0 +1,31 @@
+{
+  "native-visual-ui-guard": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/bootstrap.mjs PreInvocation pre-invocation.mjs",
+        "timeout": 5
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "(?:write|edit)(?:_to)?_file|(?:multi_)?replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/bootstrap.mjs PostToolUse post-tool-use.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/bootstrap.mjs Stop stop.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

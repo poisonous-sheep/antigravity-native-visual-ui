@@ -1,0 +1,17 @@
+{
+  "native-visual-ui-codex-guard": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "write_file|apply_patch|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/check-visual.mjs --hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

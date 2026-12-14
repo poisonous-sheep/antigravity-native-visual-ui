@@ -2,7 +2,7 @@
   "name": "native-visual-ui",
   "displayName": "Native Visual UI",
   "description": "Default-on native inline generative visualizations (SVG, HTML/CSS, Canvas, interactive simulators, and visual architecture/workflow plans) embedded directly inside chat responses via Antigravity's generative_ui runtime.",
-  "version": "1.3.0",
+  "version": "1.3.2",
   "logo": "assets/logo.svg",
   "author": {
     "name": "poisonous-sheep",

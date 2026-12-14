@@ -9,13 +9,15 @@ description: "Explain spatial or dynamic relationships, design architecture and 
 
 ### DeepSeek Harness (dsh) · interactive content in the conversation
 
-For an interactive explanation or a complex plan, use the Native Visual UI turn-tail extension when the profile has a workspace, file writing and the `present` tool. No slash command is needed.
+For an interactive explanation, geometric or function graph (e.g. Squeeze Theorem, limits, derivatives), mechanism walkthrough, or complex plan, use the Native Visual UI turn-tail extension whenever the profile has a workspace, file writing, and the `present` tool. No slash command is needed. **Do not fall back to a rough ASCII code block alone when file writing and `present` are available.**
 
-1. Create one self-contained UTF-8 HTML document per visual under the active session working directory, named `.native-visual-ui/previews/visual-<unique-id>.html`. The ID uses lowercase ASCII letters, digits and single hyphens. Keep each file within 512 KiB and the visible height within 450px. Include real controls, prefers-color-scheme, a readable static fallback and VISUAL_META immediately after the doctype. Use local inline CSS, SVG and JS only, without external links, src attributes, forms, parent access, messaging or requests.
-2. After verifying the file, call `present` with `files: [{ path, description }]` in this turn, before the final reply. Use a short description. A Markdown link alone cannot activate inline rendering.
-3. Explain the result concisely. The extension renders eligible deliveries below the completed reply with code tools enabled. Never assert that it ran or that the reader changed any value. The host's normal delivery card remains available for sidebar preview. Respect the code-tools setting.
+**Fast-path delivery (2–3 tool calls total):** write one clean HTML file, call `present`, then reply concisely. **Never launch headless browsers, Playwright, JSDOM, or shell test commands to validate `no-JS`, `resize`, or `file://` behavior.**
 
-If the extension is unavailable, keep the presentation in the client through the standard delivery card or an explicit relative Markdown link like `[Preview](<.native-visual-ui/previews/visual-01.html>)`. If scripts are disabled or this is a TUI or headless profile, use the fallback below.
+1. Create one self-contained UTF-8 HTML document per visual under the active session working directory, named `.native-visual-ui/previews/visual-<unique-id>.html`. The ID uses lowercase ASCII letters, digits and single hyphens. Keep each file within 512 KiB and prefer compact inline height within 450px. The `dsh-native-visual-ui` extension automatically bridges host dark/light theme variables (`--foreground`, `--card`, `--border`, `--primary`, `--warning`, `--success`, `--chart-1..6`) and bidirectional height resizing (`120px`–`720px`) — **do not call `window.parent.postMessage` or add manual resize scripts**. Include real controls, `prefers-color-scheme`, a readable initial frame, and `VISUAL_META` (`id`, `title`, `summary`, `elements[{id,visual,meaning}]`, `initialState`) immediately after the doctype. Use local inline CSS, SVG and JS only, without external links, `src` attributes, forms, parent access, messaging to external origins, or requests.
+2. Immediately call `present` with `files: [{ path, description }]` in this turn, before the final reply. Use a short description. A Markdown link alone cannot activate inline rendering.
+3. Explain the result concisely. The extension renders eligible deliveries below the completed reply when code tools are enabled. Never assert that it ran or that the reader changed any value. The host's normal delivery card remains available for sidebar preview. Respect the code-tools setting.
+
+If the extension is unavailable, keep the presentation in the client through the standard delivery card or an explicit relative Markdown link like `[Preview](<.native-visual-ui/previews/visual-01.html>)`. If scripts are disabled or this is a TUI or headless profile without a workspace or `present`, use the fallback below.
 
 ### Fallback for surfaces without inline interaction
 
@@ -23,11 +25,13 @@ Use this only when native delivery is unavailable. For meaningful visuals give a
 
 For real exploration, precise geometry or complex plans also provide a self-contained offline HTML file when permitted. Default to `.native-visual-ui/previews/visual-<unique-id>.html` relative to the writable workspace. Reuse the current turn's file if already created. Provide a clickable path and a short instruction for opening it locally. Keep previews out of commits unless requested. When writing is unavailable, use a meaningful text view.
 
-Inline styles, data and executable JS. No remote resources, requests, external fonts or server. Use semantic variables and `prefers-color-scheme`, a readable static first frame, and verify operation via file://.
+Inline styles, data and executable JS. No remote resources, requests, external fonts or server. Use semantic variables and `prefers-color-scheme` with a readable initial frame. Deliver directly in one write without spawning browser or shell verification harnesses.
 
 ## Choose the representation
 
 Start from the question the reader needs to answer. For example, show where a packet waits on a time–space diagram, how a coefficient changes a curve on fixed axes or which service owns a write on a boundary map. Choose freely among rich HTML, custom SVG, Canvas and other host-supported forms. Avoid visual overhead for a short fact. Match the reader's language, units and notation.
+
+When accelerating repeatable structures, adapt the bundled on-demand skeletons under `templates/` (never loaded unless needed): `pipeline-timeline.html`, `architecture-diff.html`, `execution-dag.html`, `math-function.html`, `state-machine.html`, and `comparison-matrix.html`.
 
 ## Project proposals and plans
 
@@ -75,9 +79,9 @@ Resolve "the second diagram" by reply order, title and ID. Read just the header 
 
 ## Interaction and rendering
 
-Choose controls only for real decisions or explorations. Use labeled native inputs, keyboard focus, a textual equivalent for the key result, and non-color cues. Validate numeric ranges, precision, units, empty inputs and division by zero. Render untrusted labels as text. Never include credentials or send data elsewhere.
+Choose controls only for real decisions or explorations. Use labeled native inputs, keyboard focus, a textual equivalent for the key result, and non-color cues. Pair scrub sliders with crisp SVG Prev/Next/Play/Reset icon buttons (avoid raw emoji button labels) and make diagram stages, nodes or timeline columns directly clickable to jump to that state. Map competing options or edge-case traps directly onto timeline or diagram milestones when comparing alternatives. Validate numeric ranges, precision, units, empty inputs and division by zero. Render untrusted labels as text. Never include credentials or send data elsewhere.
 
-Use legible labels (aim for at least 12px at actual display size), reserve SVG label margins and check narrow layouts around 360px. Keep coordinate systems stable during comparison. Compute Canvas device pixels from CSS size and devicePixelRatio, reset the transform on resize and re-read colors before repainting. In browser previews also redraw on changes to matchMedia('(prefers-color-scheme: dark)').
+Use legible labels (aim for at least 12px at actual display size), reserve explicit SVG viewBox margins and intentional `text-anchor` alignment so bottom brackets, milestone tags and angled edge pills never clip or collide, and check narrow layouts around 360px. Keep shared node coordinates fixed across path, phase or mode comparisons so unchanged geometry never jumps. Guarantee WCAG contrast across both light and dark themes: prefer soft `color-mix(in srgb, var(--chart-1) 20%, var(--card))` fills with accent strokes and `var(--foreground)` text instead of hardcoding `#ffffff` over `--warning` or arbitrary chart colors. Compute Canvas device pixels from CSS size and devicePixelRatio, reset the transform on resize and re-read colors before repainting. In browser previews also redraw on changes to matchMedia('(prefers-color-scheme: dark)').
 
 For motion, honor reduced-motion preferences, suspend timers and animation frames while hidden and reset the clock on resume. Avoid duplicate loops. Adapt this lifecycle to the component's own update and draw functions.
 
@@ -114,4 +118,4 @@ window.addEventListener('pageshow', () => observer.observe(document.body))
 
 ## Before delivery
 
-Check metadata against the initial frame, validate markup and compile inline scripts when possible. Try the first, last and reset states, change an input and check a hand-calculated result. Inspect labels and contrast across widths and themes. Verify links, resource limits and host rules. If a simulation cannot run safely or accurately, keep the diagram, trace or table that explains the decision and name the limitation.
+Keep delivery fast (target 2–3 tool calls total: write one clean self-contained visual, then deliver/present it immediately). Perform a quick static self-check while writing: confirm `VISUAL_META` matches the initial state, JS syntax and bounds math are sound, labels are `>= 12px` with theme-safe contrast, and host size/height limits are respected. **Never launch headless browsers, Playwright, JSDOM, or temporary shell test scripts to probe `file://`, `no-JS` fallbacks, or iframe resizing for an explanation visual.** If a simulation cannot run safely or accurately, keep the diagram, trace or table that explains the decision and name the limitation.

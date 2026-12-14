@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- VISUAL_META
+{
+  "id": "tpl-math-function",
+  "title": "Fixed-Axis Squeeze Theorem & Function Plot Skeleton",
+  "summary": "Fixed coordinate axes plotting lower bound g(x), squeezed function f(x), and upper bound h(x) with live x-probe slider.",
+  "elements": [
+    {"id": "x-slider", "visual": "Range slider moving vertical probe line along fixed axes", "meaning": "Recalculates g(x) <= f(x) <= h(x) live as x approaches the limit point"},
+    {"id": "plot", "visual": "SVG coordinate plane with upper/lower envelopes and shaded squeeze band", "meaning": "Shows why f(x) is forced to converge to limit L"}
+  ],
+  "initialState": {"x": 0.4}
+}
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0; background: transparent; font-family: system-ui, -apple-system, sans-serif; color: var(--foreground, #111827); }
+  .wrap { padding: 8px 0; display: flex; flex-direction: column; gap: 10px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--card-border, #e5e7eb); font-size: 12px; }
+  .foot { padding-top: 8px; border-top: 1px solid var(--card-border, #e5e7eb); font-size: 12px; font-family: ui-monospace, monospace; }
+  svg { width: 100%; display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <label style="display:flex;align-items:center;gap:8px">Probe x <input id="sx" type="range" min="-1" max="1" step="0.02" value="0.4"></label>
+    <span id="readout" style="font-family:ui-monospace,monospace"></span>
+  </div>
+  <svg id="plot" viewBox="0 0 640 210" height="210" aria-label="Squeeze Theorem Plot"></svg>
+  <div id="foot" class="foot"></div>
+</div>
+<script>
+  const sx = document.getElementById('sx'), svg = document.getElementById('plot'), ro = document.getElementById('readout'), foot = document.getElementById('foot')
+  const px = x => 60 + ((x + 1) / 2) * 520
+  const py = y => 105 - y * 82
+  const fVal = x => Math.abs(x) < 1e-6 ? 0 : x * x * Math.sin(10 / (Math.abs(x) + 0.12))
+  function pathOf(fn) {
+    let d = ''
+    for (let i = 0; i <= 200; i++) {
+      const x = -1 + (2 * i) / 200, y = fn(x)
+      d += (i ? ' L' : 'M') + px(x).toFixed(1) + ' ' + py(y).toFixed(1)
+    }
+    return d
+  }
+  function render() {
+    const x = Number(sx.value), hi = x * x, lo = -x * x, fv = fVal(x)
+    let band = 'M' + px(-1).toFixed(1) + ' ' + py(1).toFixed(1)
+    for (let i = 1; i <= 100; i++) { const t = -1 + (2 * i) / 100; band += ' L' + px(t).toFixed(1) + ' ' + py(t * t).toFixed(1) }
+    for (let i = 100; i >= 0; i--) { const t = -1 + (2 * i) / 100; band += ' L' + px(t).toFixed(1) + ' ' + py(-t * t).toFixed(1) }
+    band += ' Z'
+    svg.innerHTML = `
+      <line x1="40" y1="105" x2="600" y2="105" stroke="var(--border,#9ca3af)" stroke-width="1.2"/>
+      <line x1="320" y1="16" x2="320" y2="194" stroke="var(--border,#9ca3af)" stroke-width="1.2"/>
+      <path d="${band}" fill="color-mix(in srgb,var(--chart-1,#2563eb) 14%,transparent)"/>
+      <path d="${pathOf(v => v * v)}" fill="none" stroke="var(--chart-2,#0ea5e9)" stroke-width="2"/>
+      <path d="${pathOf(v => -v * v)}" fill="none" stroke="var(--chart-3,#10b981)" stroke-width="2"/>
+      <path d="${pathOf(fVal)}" fill="none" stroke="var(--primary,#4f46e5)" stroke-width="2.2"/>
+      <line x1="${px(x)}" y1="18" x2="${px(x)}" y2="192" stroke="var(--warning,#d97706)" stroke-dasharray="4 3" stroke-width="1.5"/>
+      <circle cx="${px(x)}" cy="${py(hi)}" r="4.5" fill="var(--chart-2,#0ea5e9)"/>
+      <circle cx="${px(x)}" cy="${py(fv)}" r="5" fill="var(--primary,#4f46e5)"/>
+      <circle cx="${px(x)}" cy="${py(lo)}" r="4.5" fill="var(--chart-3,#10b981)"/>
+      <text x="572" y="28" text-anchor="end" font-size="12" fill="var(--chart-2,#0ea5e9)">h(x) = x^2</text>
+      <text x="572" y="192" text-anchor="end" font-size="12" fill="var(--chart-3,#10b981)">g(x) = -x^2</text>
+      <text x="330" y="96" font-size="12" font-weight="700" fill="var(--foreground,#111827)">L = 0</text>
+    `
+    ro.textContent = 'x = ' + x.toFixed(2)
+    foot.textContent = 'g(x)=' + lo.toFixed(3) + '  <=  f(x)=' + fv.toFixed(3) + '  <=  h(x)=' + hi.toFixed(3)
+  }
+  sx.oninput = render
+  render()
+</script>
+</body>
+</html>

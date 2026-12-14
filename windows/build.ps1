@@ -20,9 +20,12 @@ try {
     $dist = Join-Path $PSScriptRoot 'dist'
     [IO.Directory]::CreateDirectory($dist) | Out-Null
     $exe = Join-Path $dist 'NativeVisualUI.exe'
+    $wpf = Join-Path (Split-Path -Parent $compiler) 'WPF'
     & $compiler /nologo /target:winexe /optimize+ /warnaserror+ /codepage:65001 /platform:anycpu `
-        /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
-        /win32manifest:windows\app.manifest "/out:$exe" @resources 'windows\Installer.cs'
+        /reference:System.Xaml.dll /reference:System.Web.Extensions.dll /reference:System.Drawing.dll `
+        "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" "/reference:$wpf\WindowsBase.dll" `
+        /resource:windows\Manager.xaml,Manager.xaml `
+        /win32icon:windows\NativeVisualUI.ico /win32manifest:windows\app.manifest "/out:$exe" @resources 'windows\Installer.cs' 'windows\Manager.cs' 'windows\Artwork.cs'
     if ($LASTEXITCODE -ne 0) { throw "Compiler failed ($LASTEXITCODE)." }
     Write-Output "Built $exe"
     if ($SmokeTest) {
@@ -30,6 +33,8 @@ try {
         & $exe --smoke-test | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Embedded installer smoke test failed ($LASTEXITCODE)." }
         Write-Output 'PASS isolated install, update and removal for all three clients'
+        & powershell.exe -NoProfile -STA -File (Join-Path $PSScriptRoot 'test-ui.ps1')
+        if ($LASTEXITCODE -ne 0) { throw "WPF controls test failed ($LASTEXITCODE)." }
     }
 } finally {
     Pop-Location

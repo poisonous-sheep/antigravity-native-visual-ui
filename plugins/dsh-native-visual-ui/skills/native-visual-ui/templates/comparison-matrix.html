@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- VISUAL_META
+{
+  "id": "tpl-comparison-matrix",
+  "title": "Weighted Option Trade-Off Matrix Skeleton",
+  "summary": "Interactive weighted comparison across competing engineering options under explicit assumptions with live winner recalculation.",
+  "elements": [
+    {"id": "weights", "visual": "Priority weight sliders for latency and reliability", "meaning": "Recomputes normalized option scores and surfaces the crossover condition"},
+    {"id": "bars", "visual": "SVG comparative score bars with explicit numeric labels", "meaning": "Shows exact option scores without hidden precision"}
+  ],
+  "initialState": {"speedWeight": 40, "safetyWeight": 60}
+}
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0; background: transparent; font-family: system-ui, -apple-system, sans-serif; color: var(--foreground, #111827); }
+  .wrap { padding: 8px 0; display: flex; flex-direction: column; gap: 10px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--card-border, #e5e7eb); font-size: 12px; }
+  .foot { padding-top: 8px; border-top: 1px solid var(--card-border, #e5e7eb); font-size: 12px; color: var(--muted-foreground, #6b7280); }
+  svg { width: 100%; display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <label style="display:flex;align-items:center;gap:6px">Speed <input id="w1" type="range" min="0" max="100" value="40"></label>
+    <label style="display:flex;align-items:center;gap:6px">Safety <input id="w2" type="range" min="0" max="100" value="60"></label>
+    <strong id="winner" style="font-size:12px"></strong>
+  </div>
+  <svg id="bars" viewBox="0 0 640 144" height="144" aria-label="Option Scores"></svg>
+  <div id="foot" class="foot"></div>
+</div>
+<script>
+  const OPTS = [
+    { name: 'Option A: Static Rules', speed: 95, safety: 45, tone: 'var(--chart-1,#2563eb)' },
+    { name: 'Option B: Rules + Hooks', speed: 82, safety: 88, tone: 'var(--success,#10b981)' },
+    { name: 'Option C: Heavy Server', speed: 50, safety: 92, tone: 'var(--chart-4,#8b5cf6)' }
+  ]
+  const w1 = document.getElementById('w1'), w2 = document.getElementById('w2'), svg = document.getElementById('bars'), win = document.getElementById('winner'), foot = document.getElementById('foot')
+  function render() {
+    const a = Number(w1.value), b = Number(w2.value), sum = a + b
+    const scored = OPTS.map(o => ({ ...o, score: sum === 0 ? 0 : (o.speed * a + o.safety * b) / sum }))
+    const best = scored.reduce((p, c) => c.score > p.score ? c : p, scored[0])
+    let out = ''
+    scored.forEach((o, i) => {
+      const y = 16 + i * 42, bw = Math.max(4, (o.score / 100) * 370)
+      out += `<text x="164" y="${y + 20}" text-anchor="end" font-size="12" font-weight="600" fill="var(--foreground,#111827)">${o.name}</text>`
+      out += `<rect x="176" y="${y + 4}" width="370" height="24" rx="6" fill="color-mix(in srgb,var(--border,#d1d5db) 25%,transparent)"/>`
+      out += `<rect x="176" y="${y + 4}" width="${bw.toFixed(1)}" height="24" rx="6" fill="color-mix(in srgb,${o.tone} 26%,var(--card,#fff))" stroke="${o.tone}" stroke-width="1.5"/>`
+      out += `<text x="${(184 + bw).toFixed(1)}" y="${y + 20}" font-size="12" font-weight="700" fill="var(--foreground,#111827)">${o.score.toFixed(1)}</text>`
+    })
+    svg.innerHTML = out
+    win.textContent = sum === 0 ? 'All weights zero' : 'Recommended: ' + best.name
+    foot.textContent = sum === 0 ? 'Set at least one non-zero weight to compare options.' : 'Normalized weights: Speed ' + Math.round((a / sum) * 100) + '% / Safety ' + Math.round((b / sum) * 100) + '% (higher score is better).'
+  }
+  w1.oninput = w2.oninput = render
+  render()
+</script>
+</body>
+</html>

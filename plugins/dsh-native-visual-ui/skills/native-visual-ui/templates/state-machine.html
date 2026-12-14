@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- VISUAL_META
+{
+  "id": "tpl-state-machine",
+  "title": "Deterministic State Machine & Trace Skeleton",
+  "summary": "Steps through explicit precondition, guard, transition, and postcondition states with Prev/Next/Reset controls and clickable nodes.",
+  "elements": [
+    {"id": "states", "visual": "Clickable SVG state machine nodes and directed guard arrows", "meaning": "Highlights current state and active transition guard"}
+  ],
+  "initialState": {"step": 1}
+}
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0; background: transparent; font-family: system-ui, -apple-system, sans-serif; color: var(--foreground, #111827); }
+  .wrap { padding: 8px 0; display: flex; flex-direction: column; gap: 10px; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--card-border, #e5e7eb); font-size: 12px; }
+  .btn { border: 1px solid var(--border, #d1d5db); background: var(--card, #fff); color: var(--foreground, #111827); border-radius: 6px; padding: 4px 9px; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+  .foot { padding-top: 8px; border-top: 1px solid var(--card-border, #e5e7eb); font-size: 12px; color: var(--muted-foreground, #6b7280); }
+  svg { width: 100%; display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <strong style="font-size:12px">Transaction State Trace</strong>
+    <div style="display:flex;gap:6px">
+      <button id="prev" class="btn" type="button" aria-label="Previous"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+      <button id="next" class="btn" type="button" aria-label="Next"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+      <button id="reset" class="btn" type="button" aria-label="Reset"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M9.8 4.4A4.2 4.2 0 1 0 9.6 8M9.8 1.8v2.6H7.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+    </div>
+  </div>
+  <svg id="sm" viewBox="0 0 640 130" height="130" aria-label="State Machine"></svg>
+  <div id="foot" class="foot"></div>
+</div>
+<script>
+  const S = [
+    { id: 'preflight', x: 24, label: 'Preflight', detail: 'Validate payload & ownership before touching disk.' },
+    { id: 'backup', x: 184, label: 'Backup', detail: 'Copy existing targets + write manifest.json.' },
+    { id: 'apply', x: 344, label: 'Atomic Apply', detail: 'Write .tmp + rename with concurrent-edit guard.' },
+    { id: 'commit', x: 504, label: 'Committed', detail: 'Verify post-state; rollback cleanly on any error.' }
+  ]
+  let step = 1
+  const svg = document.getElementById('sm'), foot = document.getElementById('foot')
+  function render() {
+    let out = ''
+    for (let i = 0; i < S.length - 1; i++) {
+      out += `<line x1="${S[i].x + 116}" y1="64" x2="${S[i + 1].x}" y2="64" stroke="${i < step ? 'var(--primary,#4f46e5)' : 'var(--border,#9ca3af)'}" stroke-width="${i === step - 1 ? 2.4 : 1.5}"/>`
+    }
+    S.forEach((s, i) => {
+      const on = i === step, tone = on ? 'var(--primary,#4f46e5)' : i < step ? 'var(--success,#10b981)' : 'var(--border,#9ca3af)'
+      out += `<g data-i="${i}" style="cursor:pointer"><rect x="${s.x}" y="36" width="116" height="56" rx="10" fill="color-mix(in srgb,${tone} ${on ? 20 : 10}%,var(--card,#fff))" stroke="${tone}" stroke-width="${on ? 2.2 : 1.4}"/><text x="${s.x + 58}" y="68" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--foreground,#111827)">${s.label}</text></g>`
+    })
+    svg.innerHTML = out
+    svg.querySelectorAll('[data-i]').forEach(el => el.addEventListener('click', () => { step = Number(el.dataset.i); render() }))
+    foot.textContent = 'Step ' + (step + 1) + '/' + S.length + ' (' + S[step].label + '): ' + S[step].detail
+  }
+  document.getElementById('prev').onclick = () => { step = (step - 1 + S.length) % S.length; render() }
+  document.getElementById('next').onclick = () => { step = (step + 1) % S.length; render() }
+  document.getElementById('reset').onclick = () => { step = 1; render() }
+  render()
+</script>
+</body>
+</html>

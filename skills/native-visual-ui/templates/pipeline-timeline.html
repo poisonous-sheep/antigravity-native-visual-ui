@@ -1,0 +1,103 @@
+<!doctype html>
+<!-- VISUAL_META
+{
+  "id": "tpl-pipeline-timeline",
+  "title": "Pipeline & Store-and-Forward Timeline Skeleton",
+  "summary": "Fixed-coordinate link topology paired with a clickable stage-by-slot Gantt matrix and bottom formula brackets.",
+  "elements": [
+    {"id": "controls", "visual": "Segmented path toggle with SVG Prev/Play/Next/Reset buttons and scrub slider", "meaning": "Steps deterministically through pipeline slots and compares path hops"},
+    {"id": "gantt", "visual": "Clickable stage x time-slot SVG grid with color-mix tinted pills and non-overlapping brackets", "meaning": "Highlights parallel execution and tail-packet latency"}
+  ],
+  "initialState": {"hops": 3, "slot": 2}
+}
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0; background: transparent; font-family: system-ui, -apple-system, sans-serif; color: var(--foreground, #111827); }
+  .nvu-wrap { padding: 8px 0; display: flex; flex-direction: column; gap: 10px; }
+  .nvu-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--card-border, #e5e7eb); font-size: 12px; }
+  .nvu-btn { border: 1px solid var(--border, #d1d5db); background: var(--card, #fff); color: var(--foreground, #111827); border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+  .nvu-btn.on { background: var(--primary, #4f46e5); color: var(--primary-foreground, #fff); border-color: var(--primary, #4f46e5); }
+  .nvu-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--card-border, #e5e7eb); font-size: 12px; color: var(--muted-foreground, #6b7280); }
+  svg { width: 100%; display: block; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="nvu-wrap">
+  <div class="nvu-bar">
+    <div style="display:flex;gap:6px">
+      <button id="b3" class="nvu-btn on" type="button">3 Hops</button>
+      <button id="b4" class="nvu-btn" type="button">4 Hops</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px">
+      <button id="prev" class="nvu-btn" type="button" aria-label="Previous"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+      <button id="play" class="nvu-btn" type="button" aria-label="Play"><svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><path d="M3 2v8l7-4z"/></svg><span>Play</span></button>
+      <button id="next" class="nvu-btn" type="button" aria-label="Next"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+      <button id="reset" class="nvu-btn" type="button" aria-label="Reset"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M9.8 4.4A4.2 4.2 0 1 0 9.6 8M9.8 1.8v2.6H7.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+      <input id="sl" type="range" min="0" max="5" value="2" aria-label="Slot">
+    </div>
+  </div>
+  <svg id="gantt" viewBox="0 0 640 200" height="200" aria-label="Pipeline Gantt"></svg>
+  <div class="nvu-foot"><span id="desc"></span><strong id="formula" style="color:var(--foreground,#111827)"></strong></div>
+</div>
+<script>
+  let hops = 3, slot = 2, timer = null, visible = true
+  const svg = document.getElementById('gantt'), sl = document.getElementById('sl')
+  const desc = document.getElementById('desc'), formula = document.getElementById('formula')
+  const playBtn = document.getElementById('play')
+  function maxSlot() { return 4 + hops - 1 }
+  function render() {
+    const total = maxSlot()
+    if (slot > total - 1) slot = total - 1
+    sl.max = total - 1; sl.value = slot
+    document.getElementById('b3').className = 'nvu-btn' + (hops === 3 ? ' on' : '')
+    document.getElementById('b4').className = 'nvu-btn' + (hops === 4 ? ' on' : '')
+    const left = 84, right = 628, top = 28, rowH = Math.floor(124 / hops), colW = (right - left) / total
+    let out = ''
+    for (let c = 0; c < total; c++) {
+      const x = left + c * colW, active = c === slot
+      if (active) out += `<rect x="${x + 1}" y="${top - 20}" width="${colW - 2}" height="${rowH * hops + 24}" rx="6" fill="color-mix(in srgb,var(--primary,#4f46e5) 14%,transparent)" stroke="var(--primary,#4f46e5)" stroke-width="1.5"/>`
+      out += `<text x="${x + colW / 2}" y="${top - 6}" text-anchor="middle" font-size="12" font-weight="${active ? 700 : 500}" fill="${active ? 'var(--primary,#4f46e5)' : 'var(--muted-foreground,#6b7280)'}">t${c + 1}</text>`
+      out += `<rect data-c="${c}" x="${x}" y="${top - 20}" width="${colW}" height="${rowH * hops + 24}" fill="transparent" style="cursor:pointer"/>`
+    }
+    for (let r = 0; r < hops; r++) {
+      const y = top + r * rowH
+      out += `<text x="${left - 8}" y="${y + rowH / 2 + 4}" text-anchor="end" font-size="12" fill="var(--foreground,#111827)">Hop ${r + 1}</text>`
+      for (let c = 0; c < total; c++) {
+        const pkt = c - r + 1
+        if (pkt >= 1 && pkt <= 4) {
+          const x = left + c * colW, tone = pkt === 4 ? 'var(--warning,#d97706)' : 'var(--chart-1,#2563eb)'
+          out += `<rect x="${x + 4}" y="${y + 4}" width="${colW - 8}" height="${rowH - 8}" rx="5" fill="color-mix(in srgb,${tone} 20%,var(--card,#fff))" stroke="${tone}" stroke-width="1.4" pointer-events="none"/>`
+          out += `<text x="${x + colW / 2}" y="${y + rowH / 2 + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground,#111827)" pointer-events="none">P${pkt}</text>`
+        }
+      }
+    }
+    svg.innerHTML = out
+    svg.querySelectorAll('[data-c]').forEach(el => el.addEventListener('click', () => { stop(); slot = Number(el.dataset.c); render() }))
+    desc.textContent = 'Slot t' + (slot + 1) + ': click any column to inspect parallel stages.'
+    formula.textContent = 'Total = (4 + ' + hops + ' - 1)t = ' + total + 't'
+  }
+  function stop() { if (timer) { clearInterval(timer); timer = null } playBtn.lastElementChild.textContent = 'Play' }
+  document.getElementById('b3').onclick = () => { stop(); hops = 3; render() }
+  document.getElementById('b4').onclick = () => { stop(); hops = 4; render() }
+  document.getElementById('prev').onclick = () => { stop(); slot = (slot - 1 + maxSlot()) % maxSlot(); render() }
+  document.getElementById('next').onclick = () => { stop(); slot = (slot + 1) % maxSlot(); render() }
+  document.getElementById('reset').onclick = () => { stop(); hops = 3; slot = 2; render() }
+  sl.oninput = e => { stop(); slot = Number(e.target.value); render() }
+  playBtn.onclick = () => {
+    if (timer) return stop()
+    if (!visible || document.hidden) return
+    playBtn.lastElementChild.textContent = 'Pause'
+    timer = setInterval(() => { if (!visible || document.hidden) return stop(); slot = (slot + 1) % maxSlot(); render() }, 1000)
+  }
+  new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (!visible) stop() }).observe(document.body)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop() })
+  render()
+</script>
+</body>
+</html>

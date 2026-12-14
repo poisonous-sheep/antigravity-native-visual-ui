@@ -8,13 +8,15 @@ Ask how to move order notifications to a queue and see the call path change. Sel
 
 An always-on rule and an on-demand skill help agents choose when a diagram, comparison, animation or interactive experiment improves an answer. No `/visualize` command is required. The agent chooses a layout and palette for the subject and can draw custom SVG, HTML or Canvas with real client-side calculations. Results depend on the model, workspace instructions, host tools and permissions.
 
-## Host capabilities
+## Host capabilities & standalone plugins
 
-| Host | In the reply | Installation |
-| --- | --- | --- |
-| Antigravity | Inline `<agent-embed>` when `generative_ui` is available, linked standalone artifacts for larger views | `plugin.json`, `rules/AGENTS.md` and `skills/native-visual-ui/SKILL.md` in `~/.gemini/config/plugins/native-visual-ui/` |
-| Codex | Interactive visuals directly in conversations with the built-in `visualize` skill. Text diagrams and standalone HTML elsewhere | `AGENTS.md` and `skills/native-visual-ui/SKILL.md` under `$CODEX_HOME` (default `~/.codex`) |
-| DeepSeek Harness (dsh) | Interactive turn-tail cards via `present` in Desktop, with the sidebar delivery retained. Terminal users get text and a path | `AGENTS.md` and `skills/native-visual-ui/SKILL.md` under `$DSH_HOME` (default `~/.dsh`) |
+Use the unified installer / Windows desktop manager for offline multi-host management, or drop in any of the three standalone built-in agent plugins under `plugins/`:
+
+| Host | In the reply & runtime loop | Standalone plugin | Installation |
+| --- | --- | --- | --- |
+| Antigravity | Inline `<agent-embed>` via `generative_ui`, plus zero-quota 12-rule `Hooks` quality guard, dangling-embed blocker, and right-hand Sidecar panel (`sidecar://native-visual-ui/panel/`) | [antigravity-native-visual-ui](plugins/antigravity-native-visual-ui/README.md) | `~/.gemini/config/plugins/native-visual-ui/` |
+| Codex | Interactive visuals directly in conversations with built-in `visualize`, plus `.codex-plugin` manifest and local static checker | [codex-native-visual-ui](plugins/codex-native-visual-ui/README.md) | `$CODEX_HOME` (default `~/.codex`) |
+| DeepSeek Harness (dsh) | Interactive turn-tail cards via `present` with automatic host dark/light theme bridging and bidirectional height resizing (`120px`–`720px`) | [dsh-native-visual-ui](plugins/dsh-native-visual-ui/README.md) | `$DSH_HOME` (default `~/.dsh`) and profile extension |
 
 - Antigravity supplies the runtime. Keep inline views within 450px. Only the allowlisted gstatic Tailwind script is permitted externally. Canvas responds to `themechange` and pauses offscreen via `IntersectionObserver`. Fall back to text diagrams when embedding is unavailable.
 - Codex needs native visualization support in the active conversation. This project does not supply the official runtime. If unavailable, the agent keeps a text diagram and writes interactive files to `.native-visual-ui/previews/` in the workspace.
@@ -74,6 +76,7 @@ cd antigravity-native-visual-ui
 | Detect, install or upgrade | `.\install.ps1` | `bash install.sh` |
 | Select a host | `.\install.ps1 -Target codex` | `bash install.sh --target dsh` |
 | Create directories for all hosts | `.\install.ps1 -Target all` | `bash install.sh --target all` |
+| 6-state inspect / diagnose / repair | `node scripts/install.mjs --diagnose` / `--repair` | `node scripts/install.mjs --diagnose` / `--repair` |
 | Enable | `.\install.ps1 -Target codex -Enable` | `bash install.sh --target codex --enable` |
 | Disable | `.\install.ps1 -Target dsh -Disable` | `bash install.sh --target dsh --disable` |
 | Remove one | `.\install.ps1 -Target antigravity -Uninstall` | `bash install.sh --target antigravity --uninstall` |
@@ -102,6 +105,7 @@ node scripts/build.mjs
 node scripts/validate.mjs
 node scripts/test-install.mjs
 node scripts/test-dsh.mjs
+node scripts/test-plugin-hooks.mjs
 bash -n install.sh
 ```
 

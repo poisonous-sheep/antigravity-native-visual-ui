@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- VISUAL_META
+{
+  "id": "tpl-architecture-diff",
+  "title": "Before / After / Diff Architecture Skeleton",
+  "summary": "Fixed-coordinate ownership and directed-flow comparison across Before, After, and Diff modes with clickable nodes.",
+  "elements": [
+    {"id": "mode", "visual": "Before / After / Diff segmented buttons", "meaning": "Keeps unchanged component coordinates anchored while highlighting added and removed edges"},
+    {"id": "canvas", "visual": "Clickable service and queue nodes with directed edges", "meaning": "Shows write ownership, decoupling boundary, and rollback path"}
+  ],
+  "initialState": {"mode": "diff", "selected": "queue"}
+}
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0; background: transparent; font-family: system-ui, -apple-system, sans-serif; color: var(--foreground, #111827); }
+  .wrap { padding: 8px 0; display: flex; flex-direction: column; gap: 10px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--card-border, #e5e7eb); font-size: 12px; }
+  .btn { border: 1px solid var(--border, #d1d5db); background: var(--card, #fff); color: var(--foreground, #111827); border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+  .btn.on { background: var(--primary, #4f46e5); color: var(--primary-foreground, #fff); border-color: var(--primary, #4f46e5); }
+  .note { padding-top: 8px; border-top: 1px solid var(--card-border, #e5e7eb); font-size: 12px; color: var(--muted-foreground, #6b7280); }
+  svg { width: 100%; display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <div style="display:flex;gap:6px">
+      <button id="m-before" class="btn" type="button">Before</button>
+      <button id="m-after" class="btn" type="button">After</button>
+      <button id="m-diff" class="btn on" type="button">Diff</button>
+    </div>
+    <span style="color:var(--muted-foreground,#6b7280)">Click any node to inspect ownership</span>
+  </div>
+  <svg id="arch" viewBox="0 0 640 180" height="180" aria-label="Architecture Diff"></svg>
+  <div id="note" class="note"></div>
+</div>
+<script>
+  const INFO = {
+    api: 'API Service: writes domain state + outbox event in one transaction.',
+    queue: 'Durable Queue (Added): buffers spikes and decouples caller latency.',
+    worker: 'Consumer Worker: deduplicates by event_id before invoking downstream.'
+  }
+  let mode = 'diff', sel = 'queue'
+  const svg = document.getElementById('arch'), note = document.getElementById('note')
+  function node(id, x, y, w, h, title, sub, added) {
+    const dim = mode === 'before' && added
+    const tone = sel === id ? 'var(--primary,#4f46e5)' : (added && mode === 'diff' ? 'var(--success,#10b981)' : 'var(--border,#9ca3af)')
+    return `<g data-id="${id}" style="cursor:pointer" opacity="${dim ? 0.3 : 1}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="color-mix(in srgb,${tone} ${sel === id ? 20 : 10}%,var(--card,#fff))" stroke="${tone}" stroke-width="${sel === id ? 2.2 : 1.4}"/><text x="${x + w / 2}" y="${y + 26}" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground,#111827)">${title}</text><text x="${x + w / 2}" y="${y + 46}" text-anchor="middle" font-size="12" fill="var(--muted-foreground,#6b7280)">${sub}</text></g>`
+  }
+  function render() {
+    for (const m of ['before', 'after', 'diff']) document.getElementById('m-' + m).className = 'btn' + (mode === m ? ' on' : '')
+    const showOld = mode !== 'after', showNew = mode !== 'before'
+    let out = '<defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L7 4L1 6.5" fill="none" stroke="currentColor" stroke-width="1.5"/></marker></defs>'
+    if (showOld) out += `<path d="M174 54 L462 54" fill="none" stroke="${mode === 'diff' ? 'var(--error,#ef4444)' : 'var(--foreground,#111827)'}" stroke-width="1.8" ${mode === 'diff' ? 'stroke-dasharray="5 4"' : ''} /><text x="320" y="42" text-anchor="middle" font-size="12" fill="${mode === 'diff' ? 'var(--error,#ef4444)' : 'var(--muted-foreground,#6b7280)'}">${mode === 'diff' ? 'Removed sync RPC' : 'Sync blocking RPC'}</text>`
+    if (showNew) out += `<path d="M174 72 C210 72, 210 124, 244 124" fill="none" stroke="var(--success,#10b981)" stroke-width="2"/><path d="M396 124 C430 124, 430 72, 462 72" fill="none" stroke="var(--success,#10b981)" stroke-width="2"/>`
+    out += node('api', 24, 34, 150, 62, 'API Service', 'Owns write TX', false)
+    out += node('queue', 244, 94, 152, 62, 'Durable Queue', 'Async buffer', true)
+    out += node('worker', 464, 34, 152, 62, 'Consumer', 'Idempotent', false)
+    svg.innerHTML = out
+    svg.querySelectorAll('[data-id]').forEach(el => el.addEventListener('click', () => { sel = el.dataset.id; render() }))
+    note.textContent = INFO[sel]
+  }
+  for (const m of ['before', 'after', 'diff']) document.getElementById('m-' + m).onclick = () => { mode = m; render() }
+  render()
+</script>
+</body>
+</html>

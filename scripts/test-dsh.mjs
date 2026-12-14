@@ -155,4 +155,191 @@ assert.equal(pending.reads[0].signal.aborted, true)
 resolve(html)
 await flush()
 assert.equal(pending.blobs.size, 0, 'An unmounted preview cannot retain a Blob URL')
-console.log('PASS dsh slot registration, selection, file checks, iframe isolation and cleanup')
+
+// P3 regression: Windows drive-letter casing mismatch (d:\ vs D:\) must be accepted cleanly.
+const winLowerCwd = 'd:\\Example Project'
+const winUpperPath = 'D:\\Example Project\\.native-visual-ui\\previews\\visual-demo.html'
+const winCase = mount({ workspace: winLowerCwd, presented: [{ path: winUpperPath, seq: 7 }], absolutePath: winUpperPath })
+await flush()
+assert.equal(winCase.render().length, 1, 'Drive-letter case difference must normalize cleanly')
+winCase.unmount()
+
+// P3 regression: index.js must not assign unregistered properties to strict Cordis Proxy ctx!
+const modIdx = await import('../adapters/dsh/client/index.js')
+assert.equal(modIdx.name, 'dsh-native-visual-ui')
+const strictCordisCtx = new Proxy({}, {
+  set() { return false },
+  defineProperty() { return false }
+})
+assert.doesNotThrow(() => modIdx.apply(strictCordisCtx), 'apply() must succeed on strict Cordis Proxy ctx')
+assert.equal(modIdx.checkPreviewPayload(html).ok, true)
+assert.equal(modIdx.checkPreviewPayload('<html>bad</html>').ok, false)
+
+// P3 regression: host theme bridging + postMessage resize clamping (120..720) with strict source/token checks.
+{
+  const listeners = new Map()
+  let mod, entry, Tail, cursor
+  const state = [], cleanup = [], blobs = new Map()
+  const React = {
+    createElement(type, props, ...children) { return { type, props: { ...props, children } } },
+    useState(initial) {
+      const i = cursor++
+      if (!(i in state)) state[i] = typeof initial === 'function' ? initial() : initial
+      return [state[i], value => { state[i] = value }]
+    },
+    useEffect(effect) {
+      const i = cursor++
+      if (!(i in cleanup)) cleanup[i] = effect()
+    }
+  }
+  class PreviewURL extends URL {
+    static createObjectURL(blob) { const u = 'blob:theme-' + blobs.size; blobs.set(u, blob); return u }
+    static revokeObjectURL(u) { blobs.delete(u) }
+  }
+  const winObj = {
+    __ModuleLoader__: { load({ factory }) { mod = factory(() => React) } },
+    addEventListener(ev, fn) { listeners.set(ev, fn) },
+    removeEventListener(ev) { listeners.delete(ev) }
+  }
+  runInNewContext(client, {
+    window: winObj,
+    document: { documentElement: {} },
+    getComputedStyle: () => ({ getPropertyValue: k => k === '--foreground' ? '#f1f4ff' : k === '--primary' ? '#6c66ff' : '' }),
+    URL: PreviewURL, Blob, AbortController, TextDecoder, Uint8Array, Map
+  }, { filename: 'client.js' })
+  mod.apply({
+    slots: { inject: (_, b) => b(), register: (d, c) => { entry = d; Tail = c } },
+    configForms: { developerTools: { enabled: {} } },
+    remote: { workspaceFiles: { async readBytes() {
+      const data = new TextEncoder().encode(html)
+      return { ok: true, value: { absolutePath: preview, version: '1', offset: 0, eof: true, data, bytes: data.length } }
+    } } }
+  })
+  const props = {
+    ...entry.inject(sessionId), seq: 8, sessionId,
+    turn: { data: new Map([['deliverables', { presented: [{ path: preview, seq: 7 }] }]]) },
+    useSessions: s => s({ byId: { [sessionId]: { cwd } } }),
+    useInteractivePreview: s => s(true)
+  }
+  const collectFrames = n => Array.isArray(n) ? n.flatMap(collectFrames) : !n?.props ? [] :
+    typeof n.type === 'function' ? collectFrames(n.type(n.props)) : n.type === 'iframe' ? [n.props] : collectFrames(n.props.children)
+  const renderNow = () => { cursor = 0; return collectFrames(Tail(props)) }
+  renderNow()
+  await flush()
+  const [f1] = renderNow()
+  const blobText = await blobs.get(f1.src).text()
+  assert.match(blobText, /--foreground:#f1f4ff/)
+  assert.match(blobText, /--primary:#6c66ff/)
+  assert.ok(blobText.indexOf('Content-Security-Policy') < blobText.indexOf('<script>'))
+  // Attach mock iframe contentWindow & fire postMessage
+  const fakeChildWin = {}
+  f1.ref({ contentWindow: fakeChildWin })
+  const tokenMatch = /var t="([^"]+)"/.exec(blobText)
+  assert.ok(tokenMatch)
+  const onMsg = listeners.get('message')
+  // Spoofed source must be ignored
+  onMsg({ source: {}, data: { type: 'nvu:resize', token: tokenMatch[1], height: 300 } })
+  assert.equal(renderNow()[0].style.height, 450)
+  // Valid source + valid token updates height both up and back down (clamped 120..720)
+  onMsg({ source: fakeChildWin, data: { type: 'nvu:resize', token: tokenMatch[1], height: 600 } })
+  assert.equal(renderNow()[0].style.height, 600)
+  onMsg({ source: fakeChildWin, data: { type: 'nvu:resize', token: tokenMatch[1], height: 240 } })
+  assert.equal(renderNow()[0].style.height, 240, 'Height must shrink back down smoothly')
+  onMsg({ source: fakeChildWin, data: { type: 'nvu:resize', token: tokenMatch[1], height: 9999 } })
+  assert.equal(renderNow()[0].style.height, 720)
+  onMsg({ source: fakeChildWin, data: { type: 'nvu:resize', token: tokenMatch[1], height: 20 } })
+  assert.equal(renderNow()[0].style.height, 120)
+  assert.match(blobText, /getBoundingClientRect/, 'Resize bridge should measure body/child bounds for bidirectional resize')
+  cleanup.forEach(fn => fn?.())
+  assert.equal(listeners.size, 0)
+  assert.equal(blobs.size, 0)
+}
+
+// v1.3.2 regression: JS variables named src/action/href must NOT be falsely blocked, while HTML attrs MUST be blocked.
+{
+  const jsVarHtml = `<!doctype html>
+<!-- VISUAL_META {"id":"net-1","title":"Router Flow","summary":"Uses src and action vars","elements":[{"id":"r","visual":"box","meaning":"node"}],"initialState":{"step":0}} -->
+<html><body><div><p>action="retry" in text</p><a href="#top">Top</a></div>
+<script>const src = "R1"; let action = "retry"; const href = "nodeA";</script></body></html>`
+  assert.equal(modIdx.checkPreviewPayload(jsVarHtml).ok, true, 'index.js must allow JS src/action variables')
+  const okView = mount({ source: jsVarHtml })
+  await flush()
+  assert.equal(okView.render().length, 1, 'client.js must allow JS src/action variables')
+  okView.unmount()
+
+  for (const badHtml of [
+    jsVarHtml.replace('</div>', '<img src="https://evil.example/a.png"></div>'),
+    jsVarHtml.replace('<script>', '<script src="vendor.js">'),
+    jsVarHtml.replace('</div>', '<form action="/submit"></form></div>'),
+    jsVarHtml.replace('href="#top"', 'href="https://evil.example"')
+  ]) {
+    assert.equal(modIdx.checkPreviewPayload(badHtml).ok, false, 'index.js must still block ' + badHtml)
+    const badView = mount({ source: badHtml })
+    await flush()
+    assert.equal(badView.render().length, 0, 'client.js must still block external HTML attrs')
+    badView.unmount()
+  }
+}
+
+// v1.3.2 regression: dark/light luminance theme synthesis when host exposes no --foreground tokens.
+for (const [bg, expectedScheme, expectedFg] of [
+  ['rgb(24, 24, 27)', 'color-scheme:dark', '--foreground:#f1f4ff'],
+  ['rgb(248, 250, 252)', 'color-scheme:light', '--foreground:#111827']
+]) {
+  let mod, entry, Tail, cursor
+  const state = [], cleanup = [], blobs = new Map()
+  const React = {
+    createElement(type, props, ...children) { return { type, props: { ...props, children } } },
+    useState(initial) {
+      const i = cursor++
+      if (!(i in state)) state[i] = typeof initial === 'function' ? initial() : initial
+      return [state[i], value => { state[i] = value }]
+    },
+    useEffect(effect) {
+      const i = cursor++
+      if (!(i in cleanup)) cleanup[i] = effect()
+    }
+  }
+  class PreviewURL extends URL {
+    static createObjectURL(blob) { const u = 'blob:lum-' + blobs.size; blobs.set(u, blob); return u }
+    static revokeObjectURL(u) { blobs.delete(u) }
+  }
+  const bodyEl = { tagName: 'BODY' }
+  runInNewContext(client, {
+    window: { __ModuleLoader__: { load({ factory }) { mod = factory(() => React) } } },
+    document: { documentElement: {}, body: bodyEl },
+    getComputedStyle: el => ({
+      backgroundColor: el === bodyEl ? bg : 'rgba(0, 0, 0, 0)',
+      color: '',
+      colorScheme: '',
+      getPropertyValue: () => ''
+    }),
+    URL: PreviewURL, Blob, AbortController, TextDecoder, Uint8Array, Map
+  }, { filename: 'client.js' })
+  mod.apply({
+    slots: { inject: (_, b) => b(), register: (d, c) => { entry = d; Tail = c } },
+    configForms: { developerTools: { enabled: {} } },
+    remote: { workspaceFiles: { async readBytes() {
+      const data = new TextEncoder().encode(html)
+      return { ok: true, value: { absolutePath: preview, version: '1', offset: 0, eof: true, data, bytes: data.length } }
+    } } }
+  })
+  const props = {
+    ...entry.inject(sessionId), seq: 8, sessionId,
+    turn: { data: new Map([['deliverables', { presented: [{ path: preview, seq: 7 }] }]]) },
+    useSessions: s => s({ byId: { [sessionId]: { cwd } } }),
+    useInteractivePreview: s => s(true)
+  }
+  const collectFrames = n => Array.isArray(n) ? n.flatMap(collectFrames) : !n?.props ? [] :
+    typeof n.type === 'function' ? collectFrames(n.type(n.props)) : n.type === 'iframe' ? [n.props] : collectFrames(n.props.children)
+  const renderNow = () => { cursor = 0; return collectFrames(Tail(props)) }
+  renderNow()
+  await flush()
+  const blobText = await blobs.get(renderNow()[0].src).text()
+  assert.ok(blobText.includes(expectedScheme), 'Expected ' + expectedScheme + ' for bg ' + bg)
+  assert.ok(blobText.includes(expectedFg), 'Expected ' + expectedFg + ' for bg ' + bg)
+  assert.ok(blobText.includes(':where(html,body){height:auto'), 'Expected height:auto reset for bidirectional resize')
+  cleanup.forEach(fn => fn?.())
+}
+
+console.log('PASS dsh slot registration, selection, file checks, drive-case, JS var safety, luminance theme bridge, bidirectional height, iframe isolation and cleanup')

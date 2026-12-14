@@ -11,7 +11,7 @@ description: "Explain spatial or dynamic relationships, design architecture and 
 
 When a visual benefits from interaction, check the active session's skills first. If the host offers the built-in `visualize` skill for in-conversation content, use it by default without waiting for a slash command. Read its current instructions in full and follow its output contract, available tools, theme and content reference exactly. Prefer the thread-scoped visualization directory when supplied by the host. Do not hardcode a plugin version, assume support from a cached file or invent a content reference.
 
-The native form is an HTML fragment. Put the VISUAL_META comment at its start, without a document shell or doctype. Scope selectors, styles and state to a unique root. Verify the controls and deliver the native reference in the final answer where it explains the point. Skip the extra file link and redundant text diagram for an inline visual. Follow the current native skill for presentation and for restoring user choices. Treat a host-provided snapshot as a last known selection only. Never assume it reflects the current viewer. For simple static structure use the most readable supported diagram.
+The native form is an HTML fragment. Put the VISUAL_META comment at its start, without a document shell or doctype. Scope selectors, styles and state to a unique root. Write one clean fragment and deliver the native reference directly in the final answer where it explains the point (do not launch headless browsers, Playwright, or temporary shell test scripts for routine explanation visuals). Skip the extra file link and redundant text diagram for an inline visual. Follow the current native skill for presentation and for restoring user choices. Treat a host-provided snapshot as a last known selection only. Never assume it reflects the current viewer. For simple static structure use the most readable supported diagram.
 
 If the current surface cannot render inline, use the fallback below. In a terminal give a readable path. For desktop fallback use an absolute Markdown file link.
 
@@ -21,11 +21,13 @@ Use this only when native delivery is unavailable. For meaningful visuals give a
 
 For real exploration, precise geometry or complex plans also provide a self-contained offline HTML file when permitted. Default to `.native-visual-ui/previews/visual-<unique-id>.html` relative to the writable workspace. Reuse the current turn's file if already created. Provide a clickable path and a short instruction for opening it locally. Keep previews out of commits unless requested. When writing is unavailable, use a meaningful text view.
 
-Inline styles, data and executable JS. No remote resources, requests, external fonts or server. Use semantic variables and `prefers-color-scheme`, a readable static first frame, and verify operation via file://.
+Inline styles, data and executable JS. No remote resources, requests, external fonts or server. Use semantic variables and `prefers-color-scheme` with a readable initial frame. Deliver directly in one write without spawning browser or shell verification harnesses.
 
 ## Choose the representation
 
 Start from the question the reader needs to answer. For example, show where a packet waits on a time–space diagram, how a coefficient changes a curve on fixed axes or which service owns a write on a boundary map. Choose freely among rich HTML, custom SVG, Canvas and other host-supported forms. Avoid visual overhead for a short fact. Match the reader's language, units and notation.
+
+When accelerating repeatable structures, adapt the bundled on-demand skeletons under `templates/` (never loaded unless needed): `pipeline-timeline.html`, `architecture-diff.html`, `execution-dag.html`, `math-function.html`, `state-machine.html`, and `comparison-matrix.html`.
 
 ## Project proposals and plans
 
@@ -73,9 +75,9 @@ Resolve "the second diagram" by reply order, title and ID. Read just the header 
 
 ## Interaction and rendering
 
-Choose controls only for real decisions or explorations. Use labeled native inputs, keyboard focus, a textual equivalent for the key result, and non-color cues. Validate numeric ranges, precision, units, empty inputs and division by zero. Render untrusted labels as text. Never include credentials or send data elsewhere.
+Choose controls only for real decisions or explorations. Use labeled native inputs, keyboard focus, a textual equivalent for the key result, and non-color cues. Pair scrub sliders with crisp SVG Prev/Next/Play/Reset icon buttons (avoid raw emoji button labels) and make diagram stages, nodes or timeline columns directly clickable to jump to that state. Map competing options or edge-case traps directly onto timeline or diagram milestones when comparing alternatives. Validate numeric ranges, precision, units, empty inputs and division by zero. Render untrusted labels as text. Never include credentials or send data elsewhere.
 
-Use legible labels (aim for at least 12px at actual display size), reserve SVG label margins and check narrow layouts around 360px. Keep coordinate systems stable during comparison. Compute Canvas device pixels from CSS size and devicePixelRatio, reset the transform on resize and re-read colors before repainting. In browser previews also redraw on changes to matchMedia('(prefers-color-scheme: dark)').
+Use legible labels (aim for at least 12px at actual display size), reserve explicit SVG viewBox margins and intentional `text-anchor` alignment so bottom brackets, milestone tags and angled edge pills never clip or collide, and check narrow layouts around 360px. Keep shared node coordinates fixed across path, phase or mode comparisons so unchanged geometry never jumps. Guarantee WCAG contrast across both light and dark themes: prefer soft `color-mix(in srgb, var(--chart-1) 20%, var(--card))` fills with accent strokes and `var(--foreground)` text instead of hardcoding `#ffffff` over `--warning` or arbitrary chart colors. Compute Canvas device pixels from CSS size and devicePixelRatio, reset the transform on resize and re-read colors before repainting. In browser previews also redraw on changes to matchMedia('(prefers-color-scheme: dark)').
 
 For motion, honor reduced-motion preferences, suspend timers and animation frames while hidden and reset the clock on resume. Avoid duplicate loops. Adapt this lifecycle to the component's own update and draw functions.
 
@@ -112,4 +114,4 @@ window.addEventListener('pageshow', () => observer.observe(document.body))
 
 ## Before delivery
 
-Check metadata against the initial frame, validate markup and compile inline scripts when possible. Try the first, last and reset states, change an input and check a hand-calculated result. Inspect labels and contrast across widths and themes. Verify links, resource limits and host rules. If a simulation cannot run safely or accurately, keep the diagram, trace or table that explains the decision and name the limitation.
+Keep delivery fast (target 2–3 tool calls total: write one clean self-contained visual, then deliver/present it immediately). Perform a quick static self-check while writing: confirm `VISUAL_META` matches the initial state, JS syntax and bounds math are sound, labels are `>= 12px` with theme-safe contrast, and host size/height limits are respected. **Never launch headless browsers, Playwright, JSDOM, or temporary shell test scripts to probe `file://`, `no-JS` fallbacks, or iframe resizing for an explanation visual.** If a simulation cannot run safely or accurately, keep the diagram, trace or table that explains the decision and name the limitation.

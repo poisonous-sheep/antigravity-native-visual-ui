@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -23,12 +23,112 @@ export function render(host) {
   }
 }
 
-if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function copyInto(srcRel, dstRel) {
+  const src = join(root, srcRel)
+  const dst = join(root, dstRel)
+  mkdirSync(dirname(dst), { recursive: true })
+  copyFileSync(src, dst)
+}
+
+function writeOut(dstRel, body) {
+  const dst = join(root, dstRel)
+  mkdirSync(dirname(dst), { recursive: true })
+  writeFileSync(dst, body)
+}
+
+export function templateFiles() {
+  return readdirSync(join(root, 'core', 'templates'))
+    .filter(f => f.endsWith('.html'))
+    .sort()
+}
+
+export function buildAll() {
+  const written = []
+  const templates = templateFiles()
+
+  // 1. Sync shared validator into Antigravity hooks/lib/validator.mjs
+  copyInto('core/validator.mjs', 'hooks/lib/validator.mjs')
+  written.push('hooks/lib/validator.mjs')
+
+  // 2. Render root & adapter rules/skills + copy on-demand templates
+  const rendered = {}
   for (const host of ['antigravity', 'codex', 'dsh']) {
-    for (const [file, body] of Object.entries(render(host))) {
-      mkdirSync(dirname(join(root, file)), { recursive: true })
-      writeFileSync(join(root, file), body)
-      console.log(file)
+    const out = render(host)
+    rendered[host] = out
+    for (const [file, body] of Object.entries(out)) {
+      writeOut(file, body)
+      written.push(file)
+    }
+    const tplTargetBase = host === 'antigravity'
+      ? 'skills/native-visual-ui/templates/'
+      : 'adapters/' + host + '/skills/native-visual-ui/templates/'
+    for (const tpl of templates) {
+      copyInto('core/templates/' + tpl, tplTargetBase + tpl)
+      written.push(tplTargetBase + tpl)
     }
   }
+
+  // 3. Assemble standalone drop-in Plugin 1: plugins/antigravity-native-visual-ui/
+  const agBase = 'plugins/antigravity-native-visual-ui/'
+  const agFiles = [
+    'plugin.json', 'README.md', 'LICENSE', 'assets/logo.svg',
+    'rules/AGENTS.md', 'skills/native-visual-ui/SKILL.md',
+    'hooks.json',
+    'hooks/bootstrap.mjs', 'hooks/pre-invocation.mjs', 'hooks/post-tool-use.mjs', 'hooks/stop.mjs',
+    'hooks/lib/common.mjs', 'hooks/lib/hosts.mjs', 'hooks/lib/validator.mjs',
+    'sidecars/panel/sidecar.json', 'sidecars/panel/server.mjs', 'sidecars/panel/index.html',
+    ...templates.map(t => 'skills/native-visual-ui/templates/' + t)
+  ]
+  for (const rel of agFiles) {
+    copyInto(rel, agBase + rel)
+    written.push(agBase + rel)
+  }
+
+  // 4. Assemble standalone drop-in Plugin 2: plugins/codex-native-visual-ui/
+  const cxBase = 'plugins/codex-native-visual-ui/'
+  copyInto('adapters/codex/plugin/plugin.json', cxBase + '.codex-plugin/plugin.json')
+  copyInto('adapters/codex/plugin/hooks.json', cxBase + 'hooks.json')
+  copyInto('adapters/codex/plugin/check-visual.mjs', cxBase + 'scripts/check-visual.mjs')
+  copyInto('core/validator.mjs', cxBase + 'scripts/validator.mjs')
+  copyInto('adapters/codex/AGENTS.md', cxBase + 'AGENTS.md')
+  copyInto('adapters/codex/skills/native-visual-ui/SKILL.md', cxBase + 'skills/native-visual-ui/SKILL.md')
+  copyInto('LICENSE', cxBase + 'LICENSE')
+  for (const tpl of templates) {
+    copyInto('core/templates/' + tpl, cxBase + 'skills/native-visual-ui/templates/' + tpl)
+  }
+  writeOut(cxBase + 'README.md',
+    '# Codex Native Visual UI Plugin\n\n' +
+    'Standalone built-in plugin for OpenAI Codex (`.codex-plugin/plugin.json` + `hooks.json` + `skills/` + local validator).\n\n' +
+    '- Check capability: `node scripts/check-visual.mjs --detect`\n' +
+    '- Validate preview HTML/fragment: `node scripts/check-visual.mjs <file.html>`\n' +
+    '- Fallback: merge `AGENTS.md` and copy `skills/native-visual-ui/` into `$CODEX_HOME` (automated via `NativeVisualUI.exe` or `scripts/install.mjs --target codex`).\n'
+  )
+  written.push(cxBase + '.codex-plugin/plugin.json', cxBase + 'hooks.json', cxBase + 'scripts/check-visual.mjs')
+
+  // 5. Assemble standalone drop-in Plugin 3: plugins/dsh-native-visual-ui/
+  const dshBase = 'plugins/dsh-native-visual-ui/'
+  for (const f of ['package.json', 'cordis.patch.yml', 'index.js', 'client.js']) {
+    copyInto('adapters/dsh/client/' + f, dshBase + f)
+  }
+  copyInto('adapters/dsh/AGENTS.md', dshBase + 'AGENTS.md')
+  copyInto('adapters/dsh/skills/native-visual-ui/SKILL.md', dshBase + 'skills/native-visual-ui/SKILL.md')
+  copyInto('LICENSE', dshBase + 'LICENSE')
+  for (const tpl of templates) {
+    copyInto('core/templates/' + tpl, dshBase + 'skills/native-visual-ui/templates/' + tpl)
+  }
+  writeOut(dshBase + 'README.md',
+    '# DeepSeek Harness Native Visual UI Plugin (Cordis Bundle)\n\n' +
+    'Standalone full-stack Cordis bundle (`package.json`, `cordis.patch.yml`, `index.js`, `client.js`) + rules/skills for DeepSeek Harness (`dsh`).\n\n' +
+    '- Direct Cordis install: `dsh plugin --profile desktop add ./plugins/dsh-native-visual-ui`\n' +
+    '- Managed install (rules + skills + profile registration): `NativeVisualUI.exe` or `scripts/install.mjs --target dsh`\n' +
+    '- Features: Windows drive-letter normalization, host theme variable bridge, adaptive 120-720px height, strict `allow-scripts` CSP sandbox, and readable diagnostic notices.\n'
+  )
+  written.push(dshBase + 'package.json', dshBase + 'cordis.patch.yml', dshBase + 'index.js', dshBase + 'client.js')
+
+  return written
+}
+
+if (resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
+  const list = buildAll()
+  for (const f of list) console.log(f)
 }

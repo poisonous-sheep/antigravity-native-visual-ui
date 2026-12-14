@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- VISUAL_META
+{
+  "id": "tpl-execution-dag",
+  "title": "Execution DAG & Acceptance Gate Skeleton",
+  "summary": "Parallel swimlane dependency graph highlighting predecessors, successors, scoped files, and acceptance gates on selection.",
+  "elements": [
+    {"id": "dag", "visual": "Clickable phase nodes with parallel lanes and AND join", "meaning": "Reveals dependency order and verifiable completion gates per stage"}
+  ],
+  "initialState": {"selected": "B1"}
+}
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0; background: transparent; font-family: system-ui, -apple-system, sans-serif; color: var(--foreground, #111827); }
+  .wrap { padding: 8px 0; display: flex; flex-direction: column; gap: 10px; }
+  .foot { padding-top: 8px; border-top: 1px solid var(--card-border, #e5e7eb); font-size: 12px; color: var(--muted-foreground, #6b7280); }
+  svg { width: 100%; display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <svg id="dag" viewBox="0 0 640 176" height="176" aria-label="Execution DAG"></svg>
+  <div id="foot" class="foot"></div>
+</div>
+<script>
+  const N = {
+    P0: { x: 18, y: 60, w: 126, h: 56, t: 'P0 Core', s: 'Shared schema', p: [], n: ['B1', 'B2'], gate: 'Unit tests pass' },
+    B1: { x: 224, y: 18, w: 146, h: 56, t: 'P1 Branch A', s: 'Independent lane', p: ['P0'], n: ['J1'], gate: 'Contract check green' },
+    B2: { x: 224, y: 102, w: 146, h: 56, t: 'P2 Branch B', s: 'Independent lane', p: ['P0'], n: ['J1'], gate: 'Integration check green' },
+    J1: { x: 454, y: 60, w: 164, h: 56, t: 'P3 Join & Gate', s: 'All preds required', p: ['B1', 'B2'], n: [], gate: 'Full suite exit 0' }
+  }
+  const E = [['P0', 'B1'], ['P0', 'B2'], ['B1', 'J1'], ['B2', 'J1']]
+  let sel = 'B1'
+  const svg = document.getElementById('dag'), foot = document.getElementById('foot')
+  function render() {
+    const cur = N[sel]
+    let out = ''
+    for (const [u, v] of E) {
+      const a = N[u], b = N[v], hi = (u === sel && cur.n.includes(v)) || (v === sel && cur.p.includes(u))
+      const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2, cx = (x1 + x2) / 2
+      out += `<path d="M${x1} ${y1} C${cx} ${y1},${cx} ${y2},${x2} ${y2}" fill="none" stroke="${hi ? 'var(--primary,#4f46e5)' : 'var(--border,#9ca3af)'}" stroke-width="${hi ? 2.2 : 1.4}"/>`
+    }
+    for (const [id, n] of Object.entries(N)) {
+      const tone = id === sel ? 'var(--primary,#4f46e5)' : cur.p.includes(id) ? 'var(--chart-2,#0ea5e9)' : cur.n.includes(id) ? 'var(--success,#10b981)' : 'var(--border,#9ca3af)'
+      out += `<g data-id="${id}" style="cursor:pointer"><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="color-mix(in srgb,${tone} ${id === sel ? 20 : 10}%,var(--card,#fff))" stroke="${tone}" stroke-width="${id === sel ? 2.2 : 1.4}"/><text x="${n.x + n.w / 2}" y="${n.y + 24}" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground,#111827)">${n.t}</text><text x="${n.x + n.w / 2}" y="${n.y + 44}" text-anchor="middle" font-size="12" fill="var(--muted-foreground,#6b7280)">${n.s}</text></g>`
+    }
+    svg.innerHTML = out
+    svg.querySelectorAll('[data-id]').forEach(el => el.addEventListener('click', () => { sel = el.dataset.id; render() }))
+    foot.textContent = cur.t + ' — Gate: ' + cur.gate + ' | Predecessors: ' + (cur.p.join(', ') || 'none') + ' | Successors: ' + (cur.n.join(', ') || 'done')
+  }
+  render()
+</script>
+</body>
+</html>

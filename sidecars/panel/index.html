@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Native Visual UI 面板</title>
+<style>
+  :root {
+    --bg: #f4f6fb; --card: #ffffff; --ink: #12182b; --muted: #5d6882;
+    --border: #e3e8f2; --accent: #554ee8; --accent-soft: #ecebff;
+    --ok: #056d4f; --ok-bg: #e6f9f0; --warn: #945400; --warn-bg: #fff6e3;
+    --err: #b4233c; --err-bg: #feecec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e111b; --card: #161b2b; --ink: #f1f4ff; --muted: #9aa5c2;
+      --border: #262d42; --accent: #6c66ff; --accent-soft: #252348;
+      --ok: #6ee7c3; --ok-bg: #11302a; --warn: #fcd383; --warn-bg: #332712;
+      --err: #ff96a8; --err-bg: #3b1a24;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; background: var(--bg); color: var(--ink); font: 13px/1.5 "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, sans-serif; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg,#7c7bff,#483ee0); display: grid; place-items: center; color: #fff; font-weight: 700; }
+  .ver { font: 600 11px ui-monospace, Consolas, monospace; padding: 2px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
+  .title { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--bg); padding: 3px; border-radius: 9px; border: 1px solid var(--border); }
+  .seg button { border: 0; background: transparent; color: var(--muted); padding: 6px 4px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); }
+  .row:first-of-type { border-top: 0; }
+  .sub { font-size: 12px; color: var(--muted); }
+  .sw { width: 38px; height: 22px; border-radius: 11px; border: 0; background: var(--border); position: relative; cursor: pointer; flex-shrink: 0; }
+  .sw::after { content: ""; width: 16px; height: 16px; border-radius: 50%; background: #fff; position: absolute; top: 3px; left: 3px; transition: transform .15s; }
+  .sw.on { background: var(--accent); }
+  .sw.on::after { transform: translateX(16px); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; }
+  .stat { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 4px; }
+  .stat b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 11px; color: var(--muted); }
+  .pill { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .ok { background: var(--ok-bg); color: var(--ok); }
+  .warn { background: var(--warn-bg); color: var(--warn); }
+  .err { background: var(--err-bg); color: var(--err); }
+  .muted { background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+  .btn { border: 1px solid var(--border); background: var(--card); color: var(--ink); border-radius: 8px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .gallery-item { padding: 7px 0; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .gallery-item:first-child { border-top: 0; }
+  .toast { font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 18px; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div class="brand">
+      <div class="logo">NV</div>
+      <div>
+        <div style="font-weight:700;font-size:15px">Native Visual UI</div>
+        <div class="sub">零额度质检 · 三端原生可视化控制</div>
+      </div>
+    </div>
+    <span id="ver" class="ver">v1.3.2</span>
+  </div>
+
+  <div class="card">
+    <div class="title"><span>自动可视化触发模式</span></div>
+    <div class="seg" id="mode-seg">
+      <button data-v="smart" type="button">智能按需</button>
+      <button data-v="proactive" type="button">方案必出图</button>
+      <button data-v="off" type="button">暂不画图</button>
+    </div>
+    <div class="title" style="margin-top:12px"><span>内嵌高度偏好</span></div>
+    <div class="seg" id="height-seg">
+      <button data-v="360" type="button">紧凑 360px</button>
+      <button data-v="450" type="button">标准 450px</button>
+      <button data-v="standalone" type="button">独立侧栏</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="title"><span>零额度确定性 Hooks 门禁</span></div>
+    <div class="row"><div><b>PostToolUse 12 条 HTML 质检</b><div class="sub">写完 HTML 即检 VISUAL_META / JS / 对比度 / 字号</div></div><button id="t-quality" class="sw" type="button" aria-label="质量门禁"></button></div>
+    <div class="row"><div><b>Stop 断链 &lt;agent-embed&gt; 守门</b><div class="sub">拦截引用不存在或空文件的内嵌标签（默认常开）</div></div><button id="t-broken" class="sw" type="button" aria-label="断链守门"></button></div>
+    <div class="row"><div><b>Stop 严格拦截（未修错误续跑 1 次）</b><div class="sub">有硬错误未修复时最多自动续跑 1 次</div></div><button id="t-strict" class="sw" type="button" aria-label="严格拦截"></button></div>
+    <div class="row"><div><b>默认减少动效</b><div class="sub">动画默认静止，仅在手动播放时运行</div></div><button id="t-motion" class="sw" type="button" aria-label="减少动效"></button></div>
+  </div>
+
+  <div class="card">
+    <div class="title"><span>质检统计与近期画廊</span><button id="btn-reset" class="btn" type="button">清空</button></div>
+    <div class="stats">
+      <div class="stat"><b id="s-checked">0</b><span>已检</span></div>
+      <div class="stat"><b id="s-passed">0</b><span>通过</span></div>
+      <div class="stat"><b id="s-blocked">0</b><span>拦截修复</span></div>
+      <div class="stat"><b id="s-broken">0</b><span>断链拦下</span></div>
+    </div>
+    <div id="gallery" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card">
+    <div class="title"><span>三端真实状态</span><button id="btn-refresh" class="btn" type="button">刷新</button></div>
+    <div id="hosts"></div>
+    <div id="toast" class="toast"></div>
+  </div>
+
+<script>
+  const CSRF = __NVU_CSRF_TOKEN__;
+  const LABELS = {
+    enabled: ['已启用', 'ok'], disabled: ['已停用', 'muted'], not_installed: ['未安装', 'muted'],
+    rules_only: ['仅规则', 'warn'], needs_repair: ['需要修复', 'warn'], read_error: ['读取异常', 'err']
+  };
+  let cur = null;
+
+  async function api(route, body = {}) {
+    const res = await fetch(route, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-NVU-CSRF': CSRF },
+      body: JSON.stringify(body)
+    });
+    return res.json();
+  }
+
+  function render() {
+    if (!cur) return;
+    document.getElementById('ver').textContent = 'v' + (cur.version || '1.3.2');
+    const s = cur.settings;
+    document.querySelectorAll('#mode-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === s.mode));
+    document.querySelectorAll('#height-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === s.heightMode));
+    document.getElementById('t-quality').classList.toggle('on', !!s.qualityGuard);
+    document.getElementById('t-broken').classList.toggle('on', !!s.brokenEmbedGuard);
+    document.getElementById('t-strict').classList.toggle('on', !!s.strictGuard);
+    document.getElementById('t-motion').classList.toggle('on', s.reducedMotion === 'reduce');
+
+    const st = cur.history?.stats || {};
+    document.getElementById('s-checked').textContent = st.checked || 0;
+    document.getElementById('s-passed').textContent = st.passed || 0;
+    document.getElementById('s-blocked').textContent = st.blocked || 0;
+    document.getElementById('s-broken').textContent = st.brokenEmbedsCaught || 0;
+
+    const g = document.getElementById('gallery');
+    const items = (cur.history?.items || []).slice(0, 6);
+    g.innerHTML = items.length ? items.map(it => `
+      <div class="gallery-item">
+        <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+          <b style="font-size:12px">${escapeHtml(it.title || it.name)}</b>
+          <div class="sub">${escapeHtml(it.host)} · ${it.elapsedMs ?? 0}ms</div>
+        </div>
+        <span class="pill ${it.ok ? 'ok' : 'err'}">${it.ok ? '通过' : ('拦截 ' + it.errorCount)}</span>
+      </div>`).join('') : '<div class="sub" style="padding:6px 0">暂无可视化质检记录</div>';
+
+    const h = document.getElementById('hosts');
+    const list = cur.hosts?.hosts || [];
+    const canAct = !!cur.hosts?.canRunActions;
+    h.innerHTML = list.length ? list.map(item => {
+      const [txt, cls] = LABELS[item.state] || [item.state, 'muted'];
+      const repairBtn = item.canRepair
+        ? (canAct
+            ? `<button class="btn" data-host="${item.host}" data-act="--repair">修复</button>`
+            : `<span class="sub" title="请打开 NativeVisualUI.exe 执行一键修复">需 EXE 修复</span>`)
+        : '';
+      const info = item.profile
+        ? ('profile: ' + item.profile + (item.version ? ' · v' + item.version : ''))
+        : (item.reasons?.[0]?.message || (item.version ? 'v' + item.version + ' · 就绪' : '就绪'));
+      return `<div class="row">
+        <div><b>${escapeHtml(item.host)}</b><div class="sub">${escapeHtml(info)}</div></div>
+        <div style="display:flex;align-items:center;gap:6px">${repairBtn}<span class="pill ${cls}">${txt}</span></div>
+      </div>`;
+    }).join('') : '<div class="sub">暂无法读取宿主状态</div>';
+
+    h.querySelectorAll('button[data-host]').forEach(btn => {
+      btn.onclick = async () => {
+        document.getElementById('toast').textContent = '正在执行 ' + btn.dataset.host + ' 修复…';
+        const r = await api('/api/host-action', { host: btn.dataset.host, action: btn.dataset.act });
+        document.getElementById('toast').textContent = r.ok ? '操作完成' : ('失败：' + (r.error || '未知错误'));
+        await load();
+      };
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  async function save(patch) {
+    const r = await api('/api/settings', patch);
+    if (r.ok) { cur.settings = r.settings; render(); document.getElementById('toast').textContent = '设置已生效（下轮对话立即可用）'; }
+  }
+
+  async function load() {
+    cur = await api('/api/state');
+    render();
+  }
+
+  document.querySelectorAll('#mode-seg button').forEach(b => { b.onclick = () => save({ mode: b.dataset.v }); });
+  document.querySelectorAll('#height-seg button').forEach(b => { b.onclick = () => save({ heightMode: b.dataset.v }); });
+  document.getElementById('t-quality').onclick = () => save({ qualityGuard: !cur.settings.qualityGuard });
+  document.getElementById('t-broken').onclick = () => save({ brokenEmbedGuard: !cur.settings.brokenEmbedGuard });
+  document.getElementById('t-strict').onclick = () => save({ strictGuard: !cur.settings.strictGuard });
+  document.getElementById('t-motion').onclick = () => save({ reducedMotion: cur.settings.reducedMotion === 'reduce' ? 'auto' : 'reduce' });
+  document.getElementById('btn-reset').onclick = async () => { const r = await api('/api/reset-stats'); if (r.ok) { cur.history = r.history; render(); } };
+  document.getElementById('btn-refresh').onclick = () => load();
+
+  load();
+</script>
+</body>
+</html>

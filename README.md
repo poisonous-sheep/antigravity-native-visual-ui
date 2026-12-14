@@ -8,13 +8,15 @@
 
 这套常驻规则和按需技能让 Agent 自主判断何时需要图解、对比表、动画或交互实验。无需输入 `/visualize`。形式、布局和配色由内容决定。支持自绘 SVG、HTML、Canvas 和真实的客户端计算。效果受模型、项目指令、宿主工具和写入权限影响。
 
-## 三端能力
+## 三端能力与独立内置插件
 
-| 宿主 | 默认展示 | 规则和技能的安装位置 |
-| --- | --- | --- |
-| Antigravity | 有 `generative_ui` 时在正文用 `<agent-embed>`，较大的作品链接到独立预览 | `~/.gemini/config/plugins/native-visual-ui/` 下的 `plugin.json`、`rules/AGENTS.md` 和 `skills/native-visual-ui/SKILL.md` |
-| Codex | 桌面会话提供内置 `visualize` 时，直接在消息中交互。终端等其他环境回退到文本图和单文件 HTML | `$CODEX_HOME`（默认 `~/.codex`）下的 `AGENTS.md` 和 `skills/native-visual-ui/SKILL.md` |
-| DeepSeek Harness（dsh） | 桌面端通过 `present` 在回复末尾展示交互卡片，保留侧栏交付入口。终端提供文本和路径 | `$DSH_HOME`（默认 `~/.dsh`）下的 `AGENTS.md` 和 `skills/native-visual-ui/SKILL.md` |
+仓库既支持通过统一安装器 / Windows 图形管理器离线部署三端，也提供 3 套可直接内置到各自 Agent 的独立插件包（位于 `plugins/` 目录）：
+
+| 宿主 | 默认展示与运行时闭环 | 独立插件包 | 规则与安装位置 |
+| --- | --- | --- | --- |
+| Antigravity | 有 `generative_ui` 时在正文用 `<agent-embed>`；内置零额度 12 规则 `Hooks` 质检门禁、断链拦截与右侧 Sidecar 面板（`sidecar://native-visual-ui/panel/`） | [antigravity-native-visual-ui](plugins/antigravity-native-visual-ui/README.md) | `~/.gemini/config/plugins/native-visual-ui/` |
+| Codex | 桌面会话提供内置 `visualize` 时，直接在消息中交互；自带 `.codex-plugin` 清单与本地静态校验器 | [codex-native-visual-ui](plugins/codex-native-visual-ui/README.md) | `$CODEX_HOME`（默认 `~/.codex`） |
+| DeepSeek Harness（dsh） | 桌面端通过 `present` 在回复末尾展示自动适配明暗主题与双向高度（120–720px）的交互卡片，保留侧栏交付入口 | [dsh-native-visual-ui](plugins/dsh-native-visual-ui/README.md) | `$DSH_HOME`（默认 `~/.dsh`）与对应 profile 扩展 |
 
 - Antigravity 插件使用内置运行时，内嵌高度上限 450px。外部资源仅允许宿主白名单中的 gstatic Tailwind。Canvas 跟随 `themechange` 更新并通过 `IntersectionObserver` 离屏暂停。无运行时时退回正文图表。
 - Codex 的原生渲染依赖当前会话提供的能力。本项目不会替客户端安装官方可视化运行时。缺少该能力时，正文保留文本图，交互文件默认保存到工作区 `.native-visual-ui/previews/`。
@@ -74,6 +76,7 @@ cd antigravity-native-visual-ui
 | 自动检测、安装或更新 | `.\install.ps1` | `bash install.sh` |
 | 指定一端 | `.\install.ps1 -Target codex` | `bash install.sh --target dsh` |
 | 为三端创建目录并安装 | `.\install.ps1 -Target all` | `bash install.sh --target all` |
+| 查看三端真实六态 / 自动诊断 / 一键修复 | `node scripts/install.mjs --diagnose` / `--repair` | `node scripts/install.mjs --diagnose` / `--repair` |
 | 开启 | `.\install.ps1 -Target codex -Enable` | `bash install.sh --target codex --enable` |
 | 关闭 | `.\install.ps1 -Target dsh -Disable` | `bash install.sh --target dsh --disable` |
 | 仅卸载指定端 | `.\install.ps1 -Target antigravity -Uninstall` | `bash install.sh --target antigravity --uninstall` |
@@ -102,6 +105,7 @@ node scripts/build.mjs
 node scripts/validate.mjs
 node scripts/test-install.mjs
 node scripts/test-dsh.mjs
+node scripts/test-plugin-hooks.mjs
 bash -n install.sh
 ```
 

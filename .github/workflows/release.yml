@@ -1,0 +1,81 @@
+name: Build and Release Native Visual UI
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.3.2). Defaults to plugin.json version.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run validation and test suites
+        shell: pwsh
+        run: |
+          node scripts/validate.mjs
+          node scripts/test-dsh.mjs
+          node scripts/test-plugin-hooks.mjs
+          node scripts/test-install.mjs
+
+      - name: Build Windows EXE and run embedded smoke test
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/build.ps1
+          & windows/dist/NativeVisualUI.exe --smoke-test | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Embedded smoke test failed ($LASTEXITCODE)" }
+
+      - name: Package release assets and checksums
+        id: pkg
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $manifest = Get-Content -Raw plugin.json | ConvertFrom-Json
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } elseif ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'v' + $manifest.version }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          $out = Join-Path $PWD 'release-assets'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item 'windows/dist/NativeVisualUI.exe' (Join-Path $out 'NativeVisualUI.exe')
+
+          foreach ($pkg in @('antigravity-native-visual-ui', 'codex-native-visual-ui', 'dsh-native-visual-ui')) {
+            $zip = Join-Path $out ($pkg + '-' + $tag + '.zip')
+            Compress-Archive -Path (Join-Path 'plugins' $pkg) -DestinationPath $zip -Force
+          }
+
+          $sums = Get-ChildItem -File $out | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          [IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS.txt'), ($sums -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          Get-ChildItem $out | Format-Table Name, Length
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = '${{ steps.pkg.outputs.tag }}'
+          $files = Get-ChildItem -File release-assets | ForEach-Object { $_.FullName }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title "Native Visual UI $tag" --generate-notes
+          }
