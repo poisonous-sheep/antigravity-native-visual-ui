@@ -1,7 +1,7 @@
-### Text and offline delivery
+### Fallback for surfaces without inline interaction
 
-When a visual helps, start with a concise, labeled ASCII diagram, algorithm trace or dependency table in the reply. Use Mermaid only when rendering is known to work. Keep the explanation useful with scripts disabled. Do not emit embed tags.
+Use this only when native delivery is unavailable. For meaningful visuals give a labeled ASCII diagram, algorithm trace or dependency table. Use Mermaid only where supported. Keep the explanation useful with scripts disabled. Do not emit embed tags.
 
-For real exploration, precise geometry or a complex plan, also create an offline single-file HTML preview automatically when writing is allowed. Default to `.native-visual-ui/previews/visual-<unique-id>.html` relative to the writable workspace unless a project specifies another artifact directory. Use a fresh filename, keep previews out of commits unless requested and give a clickable path plus a brief instruction to open the local file in a browser. If a needed preview cannot be written, keep the meaningful text view and say what could not be created.
+For real exploration, precise geometry or complex plans also provide a self-contained offline HTML file when permitted. Default to `.native-visual-ui/previews/visual-<unique-id>.html` relative to the writable workspace. Reuse the current turn's file if already created. Provide a clickable path and a short instruction for opening it locally. Keep previews out of commits unless requested. When writing is unavailable, use a meaningful text view.
 
-Inline all styles, SVG, data and executable JS. No remote resources, modules, requests, external fonts or server. Use semantic CSS variables and `prefers-color-scheme` for light and dark, with readable initial HTML for static previews. Verify the file works directly via file://.
+Inline styles, data and executable JS. No remote resources, requests, external fonts or server. Use semantic variables and `prefers-color-scheme`, a readable static first frame, and verify operation via file://.

@@ -1,5 +1,5 @@
 # PowerShell 5.1+ or pwsh. Keep piped code in a child scope.
-# .\install.ps1 -Target auto|all|antigravity|codex|dsh [-Uninstall]
+# .\install.ps1 -Target auto|all|antigravity|codex|dsh [-Enable | -Disable | -Uninstall]
 & {
     param($Caller, [string[]]$Options)
     $ErrorActionPreference = 'Stop'

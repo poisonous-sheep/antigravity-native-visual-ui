@@ -13,11 +13,13 @@
 | 宿主 | 默认展示 | 规则和技能的安装位置 |
 | --- | --- | --- |
 | Antigravity | 有 `generative_ui` 时在正文用 `<agent-embed>`，较大的作品链接到独立预览 | `~/.gemini/config/plugins/native-visual-ui/` 下的 `plugin.json`、`rules/AGENTS.md` 和 `skills/native-visual-ui/SKILL.md` |
-| Codex | 正文用 ASCII、步骤表或支持时的 Mermaid。复杂交互另外生成离线 HTML，给出本地链接与路径 | `$CODEX_HOME`（默认 `~/.codex`）下的 `AGENTS.md` 和 `skills/native-visual-ui/SKILL.md` |
-| DeepSeek Harness（dsh） | Markdown 路径，可用时通过 `present` 交付。桌面或 Web 侧栏预览取决于配置，终端提供文本与路径 | `$DSH_HOME`（默认 `~/.dsh`）下的 `AGENTS.md` 和 `skills/native-visual-ui/SKILL.md` |
+| Codex | 桌面会话提供内置 `visualize` 时，直接在消息中交互。终端等其他环境回退到文本图和单文件 HTML | `$CODEX_HOME`（默认 `~/.codex`）下的 `AGENTS.md` 和 `skills/native-visual-ui/SKILL.md` |
+| DeepSeek Harness（dsh） | 桌面端通过 `present` 在回复末尾展示交互卡片，保留侧栏交付入口。终端提供文本和路径 | `$DSH_HOME`（默认 `~/.dsh`）下的 `AGENTS.md` 和 `skills/native-visual-ui/SKILL.md` |
 
 - Antigravity 插件使用内置运行时，内嵌高度上限 450px。外部资源仅允许宿主白名单中的 gstatic Tailwind。Canvas 跟随 `themechange` 更新并通过 `IntersectionObserver` 离屏暂停。无运行时时退回正文图表。
-- Codex 和 dsh 默认把交互预览写入工作区的 `.native-visual-ui/previews/`。只读规划时在正文解释依赖和状态变化。dsh 指 DeepSeek Harness（核对过 CLI 0.1.1-rc.2、Desktop 0.2.1-rc.3），侧栏关闭「代码工作工具」时可能只显示静态内容，可用浏览器打开 HTML。自定义配置需启用指令和文件系统技能。
+- Codex 的原生渲染依赖当前会话提供的能力。本项目不会替客户端安装官方可视化运行时。缺少该能力时，正文保留文本图，交互文件默认保存到工作区 `.native-visual-ui/previews/`。
+- dsh 指 DeepSeek Harness。桌面版首次使用先启动一次，再运行安装器。安装器将本地扩展写入 `$DSH_HOME/profiles/desktop/node_modules/dsh-native-visual-ui/`，只在该配置的 `package.json` 中增减对应的 bundle 名称。**重启客户端并开启「代码工作工具」** 后生效。关闭该宿主设置时扩展不读取预览，保留标准交付入口。若包管理器清理了本地扩展，重新运行安装器即可。
+- 扩展针对 Desktop 0.2.1-rc.3 的聊天接口，使用同版本 Web 客户端验证。它只处理当轮明确 `present` 的 `.native-visual-ui/previews/visual-<id>.html` 文件。ID 用小写英文、数字及单连字符。每个文件不超过 512 KiB，需有元数据，交互在仅允许脚本的独立 iframe 内运行。默认安装到 desktop 配置。若只使用兼容的 Web 配置，可在首次安装前设 `NVU_DSH_PROFILE=web`。旧版命令行不承诺内嵌渲染。
 - 每个 HTML 的前 25 行含 `VISUAL_META` JSON 注释，记录 ID、标题、摘要、元素含义和初始值。追问「第二张图虚线代表什么」可先读头部。浏览器里的实时选择不会回传给模型，按当前参数继续计算时请提供数值。
 
 ## 两个可以直接打开的示例
@@ -37,6 +39,14 @@
 ![七次请求在不同到达时间的令牌变化](assets/token-bucket-860-dark.png)
 
 ## 安装
+
+### Windows 图形安装器
+
+在仓库根目录运行 `pwsh -File windows/build.ps1 -SmokeTest` 即可生成并测试 `windows/dist/NativeVisualUI.exe`。构建需 Windows、.NET Framework 4.8 编译器及 Node.js 18+。单个 EXE 内含全部安装素材，运行需本机 Node.js，无需联网或管理员权限。
+
+每个宿主有独立开关。开启会安装并启用，关闭会移除常驻规则块、暂停技能发现并停用对应扩展，保留可恢复的安装文件。批量更新保留关闭状态。卸载需单独确认。更改在新会话中生效，dsh 需重启。开关仅控制本项目，宿主自带的其他功能不受影响。
+
+### 命令行安装
 
 安装器需要 **Node.js 18+**，无需 npm install。支持 Windows PowerShell 5.1、PowerShell 7 和 macOS/Linux Bash。离线 HTML 无运行时依赖。以下远程命令执行 GitHub main 分支代码，建议先审阅，或使用本地克隆安装。
 
@@ -64,6 +74,8 @@ cd antigravity-native-visual-ui
 | 自动检测、安装或更新 | `.\install.ps1` | `bash install.sh` |
 | 指定一端 | `.\install.ps1 -Target codex` | `bash install.sh --target dsh` |
 | 为三端创建目录并安装 | `.\install.ps1 -Target all` | `bash install.sh --target all` |
+| 开启 | `.\install.ps1 -Target codex -Enable` | `bash install.sh --target codex --enable` |
+| 关闭 | `.\install.ps1 -Target dsh -Disable` | `bash install.sh --target dsh --disable` |
 | 仅卸载指定端 | `.\install.ps1 -Target antigravity -Uninstall` | `bash install.sh --target antigravity --uninstall` |
 | 卸载全部 | `.\install.ps1 -Target all -Uninstall` | `bash install.sh --target all --uninstall` |
 
@@ -89,6 +101,7 @@ core/rule.md + core/playbook.md
 node scripts/build.mjs
 node scripts/validate.mjs
 node scripts/test-install.mjs
+node scripts/test-dsh.mjs
 bash -n install.sh
 ```
 

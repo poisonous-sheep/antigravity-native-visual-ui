@@ -10,6 +10,8 @@ const name = 'native-visual-ui'
 const skill = 'skills/native-visual-ui/SKILL.md'
 const rule = 'AGENTS.md'
 const hosts = ['antigravity', 'codex', 'dsh']
+const bundle = 'dsh-native-visual-ui'
+const client = 'adapters/dsh/client/'
 const begin = '<!-- native-visual-ui:begin -->'
 const end = '<!-- native-visual-ui:end -->'
 const remote = process.argv[1] === '-'
@@ -19,21 +21,25 @@ export function filesFor(host) {
   if (host === 'antigravity') {
     return ['plugin.json', 'README.md', 'assets/logo.svg', 'rules/AGENTS.md', skill]
   }
-  return ['adapters/' + host + '/AGENTS.md', 'adapters/' + host + '/' + skill]
+  const files = ['adapters/' + host + '/AGENTS.md', 'adapters/' + host + '/' + skill]
+  if (host === 'dsh') files.push(...['client.js', 'index.js', 'cordis.patch.yml', 'package.json'].map(f => client + f))
+  return files
 }
 
 function options(args) {
-  let target = 'auto', uninstall = false
-  const usage = 'Usage: --target auto|all|antigravity|codex|dsh [--uninstall]'
+  let target = 'auto', action
+  const usage = 'Usage: --target auto|all|antigravity|codex|dsh [--enable | --disable | --uninstall]'
   while (args.length) {
     const arg = args.shift().toLowerCase()
-    if (['-uninstall', '--uninstall', '-u'].includes(arg)) uninstall = true
-    else if (['-target', '--target'].includes(arg)) target = args.shift()?.toLowerCase()
+    if (/^--?(uninstall|enable|disable)$/.test(arg) || arg === '-u') {
+      if (action) throw Error(usage)
+      action = arg === '-u' ? 'uninstall' : arg.replace(/^-+/, '')
+    } else if (['-target', '--target'].includes(arg)) target = args.shift()?.toLowerCase()
     else if (arg.startsWith('--target=')) target = arg.slice(9)
     else throw Error(usage)
   }
   if (!['auto', 'all', ...hosts].includes(target)) throw Error(usage)
-  return { target, uninstall }
+  return { target, action, uninstall: action === 'uninstall' }
 }
 
 function onPath(command) {
@@ -102,24 +108,80 @@ function guardParents(file, dir) {
   }
 }
 
-function planHost(host, dir, sources, uninstall) {
+// Only change the selected profile's bundle list. Never modify the code-tools setting.
+function planClient(dir, record, enabled, uninstall, schedule) {
+  const profile = record.profile || process.env.NVU_DSH_PROFILE || 'desktop'
+  if (!['web', 'desktop'].includes(profile)) throw Error('Unsupported Harness profile')
+  const base = 'profiles/' + profile + '/'
+  const file = join(dir, base, 'package.json')
+  guardParents(file, dir)
+  const old = readCurrent(file)
+  const prefix = base + 'node_modules/' + bundle + '/'
+  if (!old || (uninstall && !record.profile)) return record.profile ? prefix : null
+  const original = old.toString('utf8')
+  const config = JSON.parse(original)
+  const list = config.dsh?.profile?.bundles
+  if (!Array.isArray(list) || !list.includes('@deepseek-ai/dsh-web-app')) {
+    if (record.profile) throw Error('Expected a Harness Web or Desktop profile: ' + file)
+    return null
+  }
+  if (!record.profile && (list.includes(bundle) || config.dependencies?.[bundle] ||
+      fs.existsSync(join(dir, prefix, 'package.json')))) throw Error('Existing dsh bundle left intact: ' + file)
+  record.profile = profile
+  if (enabled !== list.includes(bundle)) {
+    const expected = enabled ? [...list, bundle] : list.filter(v => v !== bundle)
+    config.dsh.profile.bundles = expected
+    // Preserve the original formatting outside the array and on a normal round trip.
+    const next = original.replace(/("bundles"\s*:\s*\[)([^\]]*)(\])/, (_, left, items, right) => {
+      if (!enabled) return left + items.replace(/,\s*"dsh-native-visual-ui"|^\s*"dsh-native-visual-ui"\s*,/, '') + right
+      const space = items.match(/^(\s*)/)[0]
+      return left + items.trimEnd() + ',' + space + JSON.stringify(bundle) + items.slice(items.trimEnd().length) + right
+    })
+    if (JSON.stringify(JSON.parse(next)) !== JSON.stringify(config)) {
+      throw Error('Ambiguous bundle list left intact: ' + file)
+    }
+    schedule(file, old, Buffer.from(next))
+  }
+  return prefix
+}
+
+function planHost(host, dir, sources, { uninstall, action }) {
   const native = host === 'antigravity'
   const receipt = join(dir, '.native-visual-ui.json')
   guardParents(receipt, dir)
   const previous = readCurrent(receipt)
   const record = previous ? JSON.parse(previous) : { host, files: {} }
   if (record.host !== host || !record.files) throw Error('Invalid install record at ' + receipt)
+  if (action === 'disable' && !previous) return []
+  const disabled = action === 'disable' || (!action && record.disabled === true)
+  record.disabled = disabled
   const changes = []
   function schedule(file, old, data) {
     if (old === null ? data === null : data !== null && old.equals(data)) return
     changes.push({ file, old, data })
   }
+  const profileChanges = []
+  const prefix = host === 'dsh' && planClient(dir, record, !disabled && !uninstall, uninstall,
+    (...args) => profileChanges.push(args))
+  if (disabled || uninstall) for (const change of profileChanges) schedule(...change)
+  const entries = []
   for (const source of filesFor(host)) {
-    const rel = native ? source : source.slice(('adapters/' + host + '/').length)
+    if (source.startsWith(client) && !prefix) continue
+    const rel = source.startsWith(client) ? prefix + source.slice(client.length)
+      : native ? source : source.slice(('adapters/' + host + '/').length)
+    const parked = rel === skill || rel === 'rules/AGENTS.md'
+    if (parked) entries.push([rel + '.disabled', disabled ? sources.get(source) : null])
+    let content = parked && disabled ? null : sources.get(source)
+    if (disabled && rel === 'plugin.json') {
+      content = Buffer.from(JSON.stringify({ ...JSON.parse(content), disabled: true }, null, 2) + '\n')
+    }
+    entries.push([rel, content])
+  }
+  for (const [rel, content] of entries) {
     const file = join(dir, rel)
     guardParents(file, dir)
     const old = readCurrent(file)
-    let data = sources.get(source) ?? null
+    let data = content ?? null
     if (!native && rel === rule) {
       const original = old?.toString('utf8') ?? ''
       if (old && (!Buffer.from(original).equals(old) || original.includes('\0'))) {
@@ -127,14 +189,16 @@ function planHost(host, dir, sources, uninstall) {
       }
       record.createdRule ??= old === null
       if (!uninstall && old && !original.includes(begin)) record.createdRule = false
-      const merged = merge(original, data?.toString('utf8'))
-      data = uninstall && !merged && (record.createdRule || !old) ? null : Buffer.from(merged)
-    } else if (uninstall) {
+      const merged = merge(original, disabled ? null : data?.toString('utf8'))
+      data = (uninstall || disabled) && !merged && (record.createdRule || !old) ? null : Buffer.from(merged)
+    } else if (!data) {
       if (!old) continue
       if (record.files[rel] !== hash(old)) {
+        if (!uninstall) throw Error('Unmanaged file left intact: ' + file)
         console.warn('Keeping untracked or edited file: ' + file)
         continue
       }
+      delete record.files[rel]
     } else {
       if (old && !old.equals(data) && record.files[rel] !== hash(old)) {
         // v1.0/v1.1 had no installation record. Only migrate the named legacy plugin.
@@ -145,6 +209,7 @@ function planHost(host, dir, sources, uninstall) {
     }
     schedule(file, old, data)
   }
+  if (!disabled && !uninstall) for (const change of profileChanges) schedule(...change)
   schedule(receipt, previous, uninstall ? null : Buffer.from(JSON.stringify(record, null, 2) + '\n'))
   return changes
 }
@@ -167,7 +232,8 @@ function apply({ file, old, data }) {
 
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 18) throw Error('Node.js 18+ required')
-  const { target, uninstall } = options(process.argv.slice(2))
+  const opts = options(process.argv.slice(2))
+  const { target, uninstall } = opts
   const home = resolve(homedir())
   const paths = locations(home, process.env)
   const selected = hosts.filter(h => target === h || target === 'all' || (target === 'auto' && paths[h].detected))
@@ -185,7 +251,7 @@ async function main() {
       sources.set(file, data)
     }))
   }
-  const changes = selected.flatMap(h => planHost(h, paths[h].dir, sources, uninstall)
+  const changes = selected.flatMap(h => planHost(h, paths[h].dir, sources, opts)
     .map(change => ({ ...change, host: h })))
   const backups = join(home, '.native-visual-ui-backups', Date.now() + '-' + randomUUID())
   for (const { host, file, old } of changes) {
@@ -213,15 +279,24 @@ async function main() {
     const dir = paths[h].dir
     if (uninstall) {
       const empty = [join(dir, 'skills', name)]
+      if (h === 'dsh') {
+        const subdir = changes.find(c => c.host === h && c.file.endsWith(join(bundle, 'client.js')))
+        if (subdir) empty.push(dirname(subdir.file))
+      }
       if (h === 'antigravity') empty.push(join(dir, 'skills'), join(dir, 'rules'), join(dir, 'assets'), dir)
       for (const p of empty) {
         try { fs.rmdirSync(p) } catch (e) { if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(e.code)) throw e }
       }
     }
-    console.log(h + ': ' + (uninstall ? 'uninstall' : 'install') + ' (' +
+    console.log(h + ': ' + (opts.action || 'install') + ' (' +
       changes.filter(c => c.host === h).length + ' changes) ' + dir)
     if (h === 'codex' && !uninstall && fs.existsSync(join(dir, 'AGENTS.override.md'))) {
       console.warn('Codex AGENTS.override.md may take precedence over AGENTS.md.')
+    }
+    if (h === 'dsh' && !uninstall && opts.action !== 'disable') {
+      const record = JSON.parse(readCurrent(join(dir, '.native-visual-ui.json')))
+      if (!record.profile) console.warn('Rules only. Initialize Harness Desktop, then run the installer again for inline previews.')
+      else if (!record.disabled) console.log('Chat extension: ' + record.profile + '. Restart Harness with code tools enabled.')
     }
   }
 }

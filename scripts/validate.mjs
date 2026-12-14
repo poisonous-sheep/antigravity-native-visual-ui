@@ -30,7 +30,17 @@ for (const file of ['install.ps1', 'install.sh']) {
   includes(file, [raw, 'scripts/install.mjs', '--input-type=module', ...hosts])
 }
 includes('scripts/install.mjs', [raw, 'native-visual-ui:begin', 'native-visual-ui:end',
-  'CODEX_HOME', 'DSH_HOME', '--target', '--uninstall', ...hosts])
+  'CODEX_HOME', 'DSH_HOME', '--target', '--uninstall', '--enable', '--disable', ...hosts])
+includes('windows/Installer.cs', ['--enable', '--disable', '--uninstall', ...hosts])
+includes('windows/build.ps1', ['filesFor', 'NativeVisualUI.exe', '--smoke-test'])
+const client = JSON.parse(read('adapters/dsh/client/package.json'))
+assert.equal(client.version, manifest.version)
+assert.equal(client.dsh.client.platform, 'web')
+assert.equal(client.exports['./client'], './client.js')
+includes('adapters/dsh/client/cordis.patch.yml', ['name: ' + client.name])
+includes('adapters/dsh/client/client.js', [client.name, 'conversation.chat.turnTail',
+  'developerTools.enabled', 'workspaceFiles.readBytes', 'VISUAL_META', 'allow-scripts', 'revokeObjectURL'])
+assert.doesNotMatch(read('adapters/dsh/client/client.js'), /allow-same-origin|allow-popups/)
 assert.doesNotMatch(read('scripts/install.mjs'), /[^\x00-\x7F]/, 'PS 5.1 stdin requires ASCII')
 assert.doesNotMatch(read('install.sh'), /^\uFEFF/)
 assert.ok(!readFileSync(join(root, 'install.sh')).includes(13), 'Use LF for Bash')
@@ -68,6 +78,11 @@ for (const host of hosts) {
     assert.deepEqual(read(rules).match(/https:\/\/[^\s'"\x60]+/g),
       ['https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js'])
   } else {
+    const priority = host === 'codex' ? 'built-in `visualize`' : '`present`'
+    for (const file of [rules, skill]) {
+      const doc = read(file)
+      assert.ok(doc.includes(priority) && doc.indexOf(priority) < doc.indexOf('### Fallback'))
+    }
     includes(rules, ['ASCII', 'Mermaid', 'prefers-color-scheme', '.native-visual-ui/previews/',
       host === 'codex' ? 'Codex' : 'DeepSeek Harness'])
     assert.doesNotMatch(read(skill) + read(rules), /<agent-embed|generative_ui|www\.gstatic\.com/)

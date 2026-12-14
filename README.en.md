@@ -13,11 +13,13 @@ An always-on rule and an on-demand skill help agents choose when a diagram, comp
 | Host | In the reply | Installation |
 | --- | --- | --- |
 | Antigravity | Inline `<agent-embed>` when `generative_ui` is available, linked standalone artifacts for larger views | `plugin.json`, `rules/AGENTS.md` and `skills/native-visual-ui/SKILL.md` in `~/.gemini/config/plugins/native-visual-ui/` |
-| Codex | ASCII, traces, tables or Mermaid when supported. Interactive work adds a link and path to a single offline HTML file | `AGENTS.md` and `skills/native-visual-ui/SKILL.md` under `$CODEX_HOME` (default `~/.codex`) |
-| DeepSeek Harness (dsh) | Markdown path, optionally a `present` deliverable. Desktop/Web sidebar capabilities vary by profile. Terminal users get text and a path | `AGENTS.md` and `skills/native-visual-ui/SKILL.md` under `$DSH_HOME` (default `~/.dsh`) |
+| Codex | Interactive visuals directly in conversations with the built-in `visualize` skill. Text diagrams and standalone HTML elsewhere | `AGENTS.md` and `skills/native-visual-ui/SKILL.md` under `$CODEX_HOME` (default `~/.codex`) |
+| DeepSeek Harness (dsh) | Interactive turn-tail cards via `present` in Desktop, with the sidebar delivery retained. Terminal users get text and a path | `AGENTS.md` and `skills/native-visual-ui/SKILL.md` under `$DSH_HOME` (default `~/.dsh`) |
 
 - Antigravity supplies the runtime. Keep inline views within 450px. Only the allowlisted gstatic Tailwind script is permitted externally. Canvas responds to `themechange` and pauses offscreen via `IntersectionObserver`. Fall back to text diagrams when embedding is unavailable.
-- Codex and dsh default to `.native-visual-ui/previews/` in a writable workspace. Read-only plans use in-message diagrams and state traces. The dsh integration targets DeepSeek Harness (checked against CLI 0.1.1-rc.2 and Desktop 0.2.1-rc.3). With code tools disabled the sidebar may display a static preview. Open the HTML in a browser for interaction. Custom profiles need workspace instructions and filesystem skills enabled.
+- Codex needs native visualization support in the active conversation. This project does not supply the official runtime. If unavailable, the agent keeps a text diagram and writes interactive files to `.native-visual-ui/previews/` in the workspace.
+- Start DeepSeek Harness Desktop once before installing. The installer places a local extension in `$DSH_HOME/profiles/desktop/node_modules/dsh-native-visual-ui/` and adds or removes only its name in the profile's `package.json` bundle list. **Restart Harness with code tools enabled**. With that setting off the extension does not read previews. The normal delivery card stays available. If a package manager prunes the local extension, run the installer again.
+- The extension targets Desktop 0.2.1-rc.3 and was tested with its Web client. It accepts only files explicitly delivered with `present` in the same turn under `.native-visual-ui/previews/visual-<id>.html` using lowercase ASCII, digits and single hyphens. Each file needs metadata and must fit in 512 KiB. The iframe grants only scripts. For a compatible Web-only setup set `NVU_DSH_PROFILE=web` before first install. Older terminal clients may lack inline rendering.
 - Each HTML file starts with a `VISUAL_META` JSON comment in the first 25 lines. It records ID, title, summary, element meanings and initial values. The agent can answer follow-ups about a dashed line by reading the header. Live viewer state stays in the browser. Share the current values to continue a calculation.
 
 ## Interactive examples
@@ -37,6 +39,14 @@ Request 3 costs three tokens. With two available, it is denied without spending 
 ![Token balances for seven arrivals](assets/token-bucket-860-dark.png)
 
 ## Installation
+
+### Windows installer
+
+Run `pwsh -File windows/build.ps1 -SmokeTest` at the repository root to build and test `windows/dist/NativeVisualUI.exe`. Building needs the Windows .NET Framework 4.8 compiler and Node.js 18+. The single executable embeds all installation files. It runs offline with local Node.js and needs no administrator access.
+
+Use an independent switch for each host. On installs and activates the integration. Off removes the managed rule block, parks the skill and deactivates the extension while retaining its files. Batch upgrades preserve off states. Uninstall requires separate confirmation. Start a new session after changes and restart dsh. The switches control this package only.
+
+### Command-line installation
 
 The installer requires **Node.js 18+** with no npm dependencies. Use Windows PowerShell 5.1, PowerShell 7 or Bash on macOS/Linux. The HTML files run independently. The remote commands execute code from GitHub main. Review it first or install from a local checkout.
 
@@ -64,6 +74,8 @@ cd antigravity-native-visual-ui
 | Detect, install or upgrade | `.\install.ps1` | `bash install.sh` |
 | Select a host | `.\install.ps1 -Target codex` | `bash install.sh --target dsh` |
 | Create directories for all hosts | `.\install.ps1 -Target all` | `bash install.sh --target all` |
+| Enable | `.\install.ps1 -Target codex -Enable` | `bash install.sh --target codex --enable` |
+| Disable | `.\install.ps1 -Target dsh -Disable` | `bash install.sh --target dsh --disable` |
 | Remove one | `.\install.ps1 -Target antigravity -Uninstall` | `bash install.sh --target antigravity --uninstall` |
 | Remove all | `.\install.ps1 -Target all -Uninstall` | `bash install.sh --target all --uninstall` |
 
@@ -89,6 +101,7 @@ Edit the sources on the left, regenerate and commit the outputs. The repository 
 node scripts/build.mjs
 node scripts/validate.mjs
 node scripts/test-install.mjs
+node scripts/test-dsh.mjs
 bash -n install.sh
 ```
 

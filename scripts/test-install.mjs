@@ -10,7 +10,7 @@ import { merge } from './install.mjs'
 const parent = resolve(tmpdir())
 const home = fs.mkdtempSync(join(parent, 'nvu test-'))
 const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: join(home, 'custom codex'),
-  DSH_HOME: join(home, 'custom dsh'), PATH: '' }
+  DSH_HOME: join(home, 'custom dsh'), NVU_DSH_PROFILE: 'desktop', PATH: '' }
 const codex = join(env.CODEX_HOME, 'AGENTS.md')
 const dsh = join(env.DSH_HOME, 'AGENTS.md')
 const plugin = join(home, '.gemini/config/plugins/native-visual-ui')
@@ -38,6 +38,8 @@ try {
   }
   assert.match(run([]), /No initialized host/)
   run(['--target', 'typo'], false)
+  run(['--enable', '--disable'], false)
+  run(['--disable', '--uninstall'], false)
   run(['--target'], false)
   save(codex, original)
   save(dsh, '')
@@ -61,6 +63,11 @@ try {
   assert.equal(read(codex), original)
   assert.ok(!fs.existsSync(plugin))
   fs.unlinkSync(dsh)
+  const profile = join(env.DSH_HOME, 'profiles/desktop/package.json')
+  const metadata = JSON.stringify({ private: true, dsh: { profile: { bundles: [
+    '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'existing-user-bundle'
+  ] } } }, null, 2) + '\n'
+  save(profile, metadata)
   save(join(plugin, 'plugin.json'), '{"name":"native-visual-ui","version":"1.0.0"}')
   save(join(plugin, 'notes.txt'), 'mine')
   save(join(plugin, 'rules/AGENTS.md'), 'legacy')
@@ -69,6 +76,25 @@ try {
   assert.equal(read(join(env.DSH_HOME, 'skills/native-visual-ui/SKILL.md')),
     read(join(root, 'adapters/dsh/skills/native-visual-ui/SKILL.md')))
   const own = join(env.CODEX_HOME, 'skills/native-visual-ui/SKILL.md')
+  const client = join(dirname(profile), 'node_modules/dsh-native-visual-ui/client.js')
+  assert.ok(read(profile).includes('dsh-native-visual-ui'))
+  assert.equal(read(client), read(join(root, 'adapters/dsh/client/client.js')))
+  for (const host of ['codex', 'antigravity', 'dsh']) {
+    run(['--target', host, '--disable'])
+    assert.match(run(['--target', host, '--disable']), /0 changes/)
+    assert.match(run(['--target', host]), /0 changes/)
+  }
+  assert.equal(read(profile), metadata)
+  assert.equal(read(codex), original)
+  assert.ok(!fs.existsSync(dsh) && !fs.existsSync(own) && fs.existsSync(own + '.disabled'))
+  assert.ok(!fs.existsSync(join(plugin, 'rules/AGENTS.md')))
+  assert.equal(JSON.parse(read(join(plugin, 'plugin.json'))).disabled, true)
+  run(['--target', 'codex', '--enable'])
+  assert.ok(read(codex).includes('native-visual-ui:begin'))
+  assert.equal(read(profile), metadata)
+  run(['--target', 'all', '--enable'])
+  assert.equal(read(profile).split('dsh-native-visual-ui').length, 2)
+  assert.equal(read(join(plugin, 'plugin.json')), read(join(root, 'plugin.json')))
   save(own, 'private edits')
   run(['--target', 'codex'], false)
   run(['-Uninstall', '-Target', 'all'])
@@ -76,6 +102,8 @@ try {
   assert.equal(read(codex), original)
   assert.equal(read(join(plugin, 'notes.txt')), 'mine')
   assert.ok(!fs.existsSync(dsh))
+  assert.equal(read(profile), metadata)
+  assert.ok(!fs.existsSync(client))
   assert.equal(run(['--uninstall', '--target', 'all']).match(/0 changes/g).length, 3)
 
   // Simulate a piped installer with local HTTP fixtures, including a failed download.

@@ -7,17 +7,23 @@ description: "Explain spatial or dynamic relationships, design architecture and 
 
 # Native Visual UI
 
-### Text and offline delivery
+### DeepSeek Harness (dsh) · interactive content in the conversation
 
-When a visual helps, start with a concise, labeled ASCII diagram, algorithm trace or dependency table in the reply. Use Mermaid only when rendering is known to work. Keep the explanation useful with scripts disabled. Do not emit embed tags.
+For an interactive explanation or a complex plan, use the Native Visual UI turn-tail extension when the profile has a workspace, file writing and the `present` tool. No slash command is needed.
 
-For real exploration, precise geometry or a complex plan, also create an offline single-file HTML preview automatically when writing is allowed. Default to `.native-visual-ui/previews/visual-<unique-id>.html` relative to the writable workspace unless a project specifies another artifact directory. Use a fresh filename, keep previews out of commits unless requested and give a clickable path plus a brief instruction to open the local file in a browser. If a needed preview cannot be written, keep the meaningful text view and say what could not be created.
+1. Create one self-contained UTF-8 HTML document per visual under the active session working directory, named `.native-visual-ui/previews/visual-<unique-id>.html`. The ID uses lowercase ASCII letters, digits and single hyphens. Keep each file within 512 KiB and the visible height within 450px. Include real controls, prefers-color-scheme, a readable static fallback and VISUAL_META immediately after the doctype. Use local inline CSS, SVG and JS only, without external links, src attributes, forms, parent access, messaging or requests.
+2. After verifying the file, call `present` with `files: [{ path, description }]` in this turn, before the final reply. Use a short description. A Markdown link alone cannot activate inline rendering.
+3. Explain the result concisely. The extension renders eligible deliveries below the completed reply with code tools enabled. Never assert that it ran or that the reader changed any value. The host's normal delivery card remains available for sidebar preview. Respect the code-tools setting.
 
-Inline all styles, SVG, data and executable JS. No remote resources, modules, requests, external fonts or server. Use semantic CSS variables and `prefers-color-scheme` for light and dark, with readable initial HTML for static previews. Verify the file works directly via file://.
+If the extension is unavailable, keep the presentation in the client through the standard delivery card or an explicit relative Markdown link like `[Preview](<.native-visual-ui/previews/visual-01.html>)`. If scripts are disabled or this is a TUI or headless profile, use the fallback below.
 
-### DeepSeek Harness (dsh)
+### Fallback for surfaces without inline interaction
 
-Use plain Markdown with an explicit relative file link such as `[Open preview](<.native-visual-ui/previews/visual-01.html>)`. If the active profile exposes `present`, offer the saved file as a deliverable with a short description. Desktop/Web can open a document preview in the sidebar. Script execution depends on the profile and code tools setting. Include a static first frame or summary, and point to a local browser for full interaction when needed. In TUI or headless output always include the path in plain text.
+Use this only when native delivery is unavailable. For meaningful visuals give a labeled ASCII diagram, algorithm trace or dependency table. Use Mermaid only where supported. Keep the explanation useful with scripts disabled. Do not emit embed tags.
+
+For real exploration, precise geometry or complex plans also provide a self-contained offline HTML file when permitted. Default to `.native-visual-ui/previews/visual-<unique-id>.html` relative to the writable workspace. Reuse the current turn's file if already created. Provide a clickable path and a short instruction for opening it locally. Keep previews out of commits unless requested. When writing is unavailable, use a meaningful text view.
+
+Inline styles, data and executable JS. No remote resources, requests, external fonts or server. Use semantic variables and `prefers-color-scheme`, a readable static first frame, and verify operation via file://.
 
 ## Choose the representation
 
@@ -47,7 +53,7 @@ When comparing options, keep the workload and units constant. Distinguish measur
 
 ## VISUAL_META and follow-ups
 
-Place one valid JSON comment immediately after each HTML doctype. Finish the header within the first 25 lines. Use short stable IDs and describe visible marks unambiguously, including line style, role, units and controls. Avoid secrets, unescaped user content and comment terminators.
+Place one valid JSON comment immediately after each HTML doctype. For a host requiring a fragment, omit the doctype and place the comment first. Finish the header within the first 25 lines. Use short stable IDs and describe visible marks unambiguously, including line style, role, units and controls. Avoid secrets, unescaped user content and comment terminators.
 
 ```html
 <!doctype html>

@@ -44,7 +44,7 @@ When comparing options, keep the workload and units constant. Distinguish measur
 
 ## VISUAL_META and follow-ups
 
-Place one valid JSON comment immediately after each HTML doctype. Finish the header within the first 25 lines. Use short stable IDs and describe visible marks unambiguously, including line style, role, units and controls. Avoid secrets, unescaped user content and comment terminators.
+Place one valid JSON comment immediately after each HTML doctype. For a host requiring a fragment, omit the doctype and place the comment first. Finish the header within the first 25 lines. Use short stable IDs and describe visible marks unambiguously, including line style, role, units and controls. Avoid secrets, unescaped user content and comment terminators.
 
 ```html
 <!doctype html>

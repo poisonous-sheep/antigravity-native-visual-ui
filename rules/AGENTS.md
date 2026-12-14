@@ -9,7 +9,7 @@ For technical proposals, refactors and plans (including /plan), show the parts t
 - Show how the critical mechanism runs. Step through concrete input, state, output and an edge case, with real recalculation when parameters change.
 - Show dependencies, parallel branches, joins and acceptance gates. Connect each phase to scoped files and verifiable completion criteria. Compare options under explicit assumptions.
 
-Use the `native-visual-ui` skill for detailed visuals, interactive artifacts and follow-ups. Each HTML component starts with a `<!-- VISUAL_META {...} -->` JSON anchor just after its doctype. Record id, title, summary, elements with visual meanings and initialState. Reuse the header for follow-ups. Live clicks and slider values are private to the viewer unless shared. Never infer them from defaults. Give text diagrams stable labels in the conversation.
+Use the `native-visual-ui` skill for detailed visuals, interactive artifacts and follow-ups. Each HTML component starts with a `<!-- VISUAL_META {...} -->` JSON anchor just after the doctype for a full document, or before a native fragment. Record id, title, summary, elements with visual meanings and initialState. Reuse the header for follow-ups. Live clicks and slider values are private to the viewer unless shared. Never infer them from defaults. Give text diagrams stable labels in the conversation.
 
 Show results directly. Keep raw HTML, SVG, CSS and JS out of replies unless requested. Every control must work. Respect user preferences, host permissions and project conventions. In read-only planning, remain in text when artifacts cannot be written.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash install.sh --target auto|all|antigravity|codex|dsh [--uninstall]
+# bash install.sh --target auto|all|antigravity|codex|dsh [--enable | --disable | --uninstall]
 set -euo pipefail
 base='https://raw.githubusercontent.com/poisonous-sheep/antigravity-native-visual-ui/main'
 if ! command -v node >/dev/null 2>&1; then
