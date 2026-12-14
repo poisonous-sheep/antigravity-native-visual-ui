@@ -14,8 +14,8 @@ using System.Windows;
 
 [assembly: AssemblyTitle("Native Visual UI")]
 [assembly: AssemblyProduct("Native Visual UI")]
-[assembly: AssemblyVersion("1.3.3.0")]
-[assembly: AssemblyFileVersion("1.3.3.0")]
+[assembly: AssemblyVersion("1.3.4.0")]
+[assembly: AssemblyFileVersion("1.3.4.0")]
 
 internal enum HostState
 {

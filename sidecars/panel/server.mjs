@@ -31,9 +31,9 @@ const STANDALONE_SECURITY_HEADERS = {
 
 function readPluginVersion(root = PLUGIN_ROOT) {
   try {
-    return JSON.parse(fs.readFileSync(join(root, 'plugin.json'), 'utf8')).version || '1.3.3'
+    return JSON.parse(fs.readFileSync(join(root, 'plugin.json'), 'utf8')).version || '1.3.4'
   } catch {
-    return '1.3.3'
+    return '1.3.4'
   }
 }
 

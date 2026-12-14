@@ -327,7 +327,11 @@ assert.equal(modIdx.checkPreviewPayload('<html>bad</html>').ok, false)
     '--dsw-alias-bg-base': '#12131a',
     '--dsw-alias-bg-layer-1': '#1c1f2b',
     '--dsw-alias-label-primary': '#edf0ff',
-    '--dsw-alias-brand-primary': '#5b6cff'
+    '--dsw-alias-brand-primary': '#5b6cff',
+    '--dsw-alias-border-l1': '#2d3345',
+    '--dsw-alias-state-success-primary': '#22c55e',
+    '--dsw-alias-state-warn-primary': '#f59e0b',
+    '--dsw-alias-state-error-primary': '#ef4444'
   }
   const bodyEl = { tagName: 'BODY' }
   runInNewContext(client, {
@@ -365,6 +369,10 @@ assert.equal(modIdx.checkPreviewPayload('<html>bad</html>').ok, false)
   assert.ok(blobText.includes('--card:#1c1f2b'), 'P2-4 must map --dsw-alias-bg-layer-1')
   assert.ok(blobText.includes('--foreground:#edf0ff'), 'P2-4 must map --dsw-alias-label-primary')
   assert.ok(blobText.includes('--primary:#5b6cff'), 'P2-4 must map --dsw-alias-brand-primary')
+  assert.ok(blobText.includes('--border:#2d3345'), 'v1.3.4 must map --dsw-alias-border-l1')
+  assert.ok(blobText.includes('--success:#22c55e'), 'v1.3.4 must map --dsw-alias-state-success-primary')
+  assert.ok(blobText.includes('--warning:#f59e0b'), 'v1.3.4 must map --dsw-alias-state-warn-primary')
+  assert.ok(blobText.includes('--error:#ef4444'), 'v1.3.4 must map --dsw-alias-state-error-primary')
   assert.ok(!blobText.includes('paddingBottom'), 'P2-5 must not double-count paddingBottom in measure()')
   cleanup.forEach(fn => fn?.())
 }

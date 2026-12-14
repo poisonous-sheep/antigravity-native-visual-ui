@@ -20,15 +20,15 @@ window.__ModuleLoader__.load({
     const dshAliasMap = {
       '--background': ['--dsw-alias-bg-base', '--dsw-alias-bg-canvas'],
       '--card': ['--dsw-alias-bg-layer-1', '--dsw-alias-bg-layer-2', '--dsw-alias-bg-elevated'],
-      '--card-border': ['--dsw-alias-border-subtle', '--dsw-alias-border-primary', '--dsw-alias-divider'],
-      '--border': ['--dsw-alias-border-primary', '--dsw-alias-divider', '--dsw-alias-border-subtle'],
+      '--card-border': ['--dsw-alias-border-l1', '--dsw-alias-border-l2', '--dsw-alias-border-subtle', '--dsw-alias-border-primary', '--dsw-alias-divider'],
+      '--border': ['--dsw-alias-border-l1', '--dsw-alias-border-l2', '--dsw-alias-border-primary', '--dsw-alias-divider', '--dsw-alias-border-subtle'],
       '--foreground': ['--dsw-alias-label-primary', '--dsw-alias-text-primary'],
       '--muted-foreground': ['--dsw-alias-label-secondary', '--dsw-alias-label-tertiary', '--dsw-alias-text-secondary'],
       '--primary': ['--dsw-alias-brand-primary', '--dsw-alias-accent-primary'],
       '--accent': ['--dsw-alias-bg-layer-2', '--dsw-alias-bg-hover'],
-      '--success': ['--dsw-alias-status-success', '--dsw-alias-semantic-success'],
-      '--warning': ['--dsw-alias-status-warning', '--dsw-alias-semantic-warning'],
-      '--error': ['--dsw-alias-status-error', '--dsw-alias-semantic-danger']
+      '--success': ['--dsw-alias-state-success-primary', '--dsw-alias-status-success', '--dsw-alias-semantic-success'],
+      '--warning': ['--dsw-alias-state-warn-primary', '--dsw-alias-status-warning', '--dsw-alias-semantic-warning'],
+      '--error': ['--dsw-alias-state-error-primary', '--dsw-alias-status-error', '--dsw-alias-semantic-danger']
     }
     const darkPalette = {
       '--foreground': '#f1f4ff', '--muted-foreground': '#9aa5c2', '--background': '#141722',

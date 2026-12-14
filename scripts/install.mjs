@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 
 const base = 'https://raw.githubusercontent.com/poisonous-sheep/antigravity-native-visual-ui/main'
 const repoSlug = 'poisonous-sheep/antigravity-native-visual-ui'
-const installerVersion = '1.3.3'
+const installerVersion = '1.3.4'
 const schemaVersion = 2
 const name = 'native-visual-ui'
 const skill = 'skills/native-visual-ui/SKILL.md'
@@ -1446,6 +1446,21 @@ function runRestore(restoreDir, home, paths, jsonMode) {
     const old = readCurrent(targetFile)
     if (entry.created === true && entry.backupRel === null) {
       if (old === null) continue
+      if (entry.rel === '.native-visual-ui.json') {
+        let parsedReceipt = null
+        try { parsedReceipt = JSON.parse(old.toString('utf8').replace(/^\uFEFF/, '')) } catch {}
+        if (!isPlainObject(parsedReceipt) || parsedReceipt.host !== entry.host || !isPlainObject(parsedReceipt.files)) {
+          throw Error('Refusing to delete modified or unexpected receipt during restore: ' + targetFile)
+        }
+        changes.push({ host: entry.host, file: targetFile, old, data: null })
+        continue
+      }
+      if (typeof entry.createdSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(entry.createdSha256)) {
+        throw Error('Cannot verify untouched created file (backup manifest missing createdSha256): ' + targetFile)
+      }
+      if (hash(old) !== entry.createdSha256) {
+        throw Error('Refusing to delete user-modified file during restore: ' + targetFile + '. Back up or revert your edits first.')
+      }
       changes.push({ host: entry.host, file: targetFile, old, data: null })
       continue
     }
@@ -1560,13 +1575,13 @@ async function main() {
     const hasOverwrittenNonReceipt = changes.some(({ file, old }) => old !== null && !file.endsWith('.native-visual-ui.json'))
     const backupEntries = []
     if (hasOverwrittenNonReceipt) {
-      for (const { host, file, old } of changes) {
+      for (const { host, file, old, data } of changes) {
         const rel = relative(paths[host].dir, file).replaceAll('\\', '/')
         if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
           throw Error('Invalid backup relative path: ' + file)
         }
         if (old === null) {
-          backupEntries.push({ host, rel, backupRel: null, created: true })
+          backupEntries.push({ host, rel, backupRel: null, created: true, createdSha256: data ? hash(data) : null })
           continue
         }
         const backupRel = host + '/' + rel
@@ -1693,7 +1708,7 @@ async function main() {
   }
 }
 
-if (remote || resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (remote || (typeof process.argv[1] === 'string' && resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
   main().catch(error => {
     const jsonMode = process.argv.slice(2).some(a => a.toLowerCase() === '--json' || a.toLowerCase() === '-json')
     const msg = [error.message, error.cause?.message ?? ''].filter(Boolean).join(' ').trim()

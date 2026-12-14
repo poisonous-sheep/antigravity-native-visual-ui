@@ -492,6 +492,55 @@ withSandbox(({ home, env, run, runJson }) => {
   save(agPlugin, JSON.stringify({ ...parsedAg, disabled: true, description: 'custom user edit' }, null, 2) + '\n')
   run(['--target', 'antigravity', '--repair'], false)
   assert.equal(JSON.parse(read(agPlugin)).description, 'custom user edit')
+  save(agPlugin, JSON.stringify(parsedAg, null, 2) + '\n')
+})
+
+// 9. v1.3.4 regressions: P1-1 (--restore must refuse to delete user-edited created files & manifests missing createdSha256)
+// and P2-1 (`node --input-type=module -e "import './scripts/install.mjs'"` without argv[1] succeeds).
+withSandbox(({ home, env, run, runJson }) => {
+  const agDir = join(home, '.gemini/config/plugins/native-visual-ui')
+  const parkedRule = join(agDir, 'rules/AGENTS.md.disabled')
+  const activeRule = join(agDir, 'rules/AGENTS.md')
+  run(['--target', 'antigravity'])
+  const beforeBackups = new Set(fs.existsSync(join(home, '.native-visual-ui-backups')) ? fs.readdirSync(join(home, '.native-visual-ui-backups')) : [])
+  run(['--target', 'antigravity', '--disable'])
+  const disableBackup = fs.readdirSync(join(home, '.native-visual-ui-backups')).find(d => !beforeBackups.has(d))
+  assert.ok(disableBackup, 'Expected backup directory created by --disable')
+  assert.ok(fs.existsSync(parkedRule))
+
+  // User appends custom text to the newly created parked rule file -> --restore MUST fail cleanly & preserve edits!
+  const editedContent = read(parkedRule) + '\nlocal test edit\n'
+  save(parkedRule, editedContent)
+  const conflictRes = runJson(['--restore', join(home, '.native-visual-ui-backups', disableBackup)], false)
+  assert.equal(conflictRes.ok, false)
+  assert.match(conflictRes.error, /Refusing to delete user-modified file during restore/i)
+  assert.equal(read(parkedRule), editedContent, 'P1-1 user-edited parked file must remain intact')
+  assert.ok(!fs.existsSync(activeRule), 'P1-1 failed preflight must not partially restore other files')
+
+  // Legacy manifest missing createdSha256 on created:true entry MUST also refuse to delete blindly!
+  const manPath = join(home, '.native-visual-ui-backups', disableBackup, 'manifest.json')
+  const origMan = read(manPath)
+  const stripped = JSON.parse(origMan)
+  for (const e of stripped.files) delete e.createdSha256
+  save(manPath, JSON.stringify(stripped, null, 2) + '\n')
+  const legacyRes = runJson(['--restore', join(home, '.native-visual-ui-backups', disableBackup)], false)
+  assert.equal(legacyRes.ok, false)
+  assert.match(legacyRes.error, /missing createdSha256/i)
+  assert.equal(read(parkedRule), editedContent)
+  save(manPath, origMan)
+
+  // Revert user edit -> --restore succeeds cleanly and removes the untouched parked file!
+  const cleanParked = editedContent.slice(0, editedContent.length - '\nlocal test edit\n'.length)
+  save(parkedRule, cleanParked)
+  run(['--restore', join(home, '.native-visual-ui-backups', disableBackup)])
+  assert.ok(!fs.existsSync(parkedRule))
+  assert.ok(fs.existsSync(activeRule))
+
+  // P2-1: programmatic import via `node --input-type=module -e` with undefined process.argv[1] succeeds!
+  const imp = spawnSync(process.execPath, ['--input-type=module', '-e', "import './scripts/install.mjs'"], {
+    cwd: root, env, encoding: 'utf8'
+  })
+  assert.equal(imp.status, 0, 'P2-1 import failed: ' + imp.stderr)
 })
 
 console.log('PASS installation, ownership guards, legacy migration, strict markers, dsh B1/B2/B3, payload D1, 6-state diagnostics, repair, locking, backup/restore and uninstall')

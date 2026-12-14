@@ -1,7 +1,7 @@
 {
   "name": "native-visual-ui",
   "displayName": "Native Visual UI",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "Default-on interactive visualizations for Codex: prefers native visualize HTML fragments with zero-quota static validation and offline preview fallback.",
   "skills": [
     "skills/native-visual-ui/SKILL.md"
