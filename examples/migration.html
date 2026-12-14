@@ -1,0 +1,318 @@
+<!doctype html>
+<!-- VISUAL_META
+{
+  "id": "migration",
+  "title": "订单通知解耦",
+  "summary": "用消息队列替换同步通知。约定事件后并行改造生产端和消费端，两端通过后才可灰度验收。",
+  "elements": [
+    {"id":"direct","visual":"差异图上方的虚线箭头","meaning":"移除订单服务到通知服务的同步调用"},
+    {"id":"queue","visual":"中间的队列与实线箭头","meaning":"订单事件入队，由通知服务异步消费"},
+    {"id":"flow","visual":"加粗边框的服务节点","meaning":"当前实施阶段涉及的模块"},
+    {"id":"dag","visual":"分叉、汇合的箭头与选中的阶段","meaning":"2A 和 2B 可并行，粗线标明选中阶段的前置和后续依赖"},
+    {"id":"gate","visual":"03 灰度验收","meaning":"发布和消费两条分支均完成后才可验证交付"}
+  ],
+  "initialState": {"view":"diff","phase":"publish"}
+}
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>订单通知解耦</title>
+  <style>
+    html { color-scheme: light dark; }
+    * { box-sizing:border-box; }
+    body {
+      --ink:var(--foreground, #182339);
+      --muted:var(--muted-foreground, #53627a);
+      --paper:var(--card, #fff);
+      --line:var(--border, #d2dbe6);
+      --focus:var(--chart-1, #4554c8);
+      --add:var(--success, #00785c);
+      --drop:var(--error, #ad422f);
+      --wash:color-mix(in srgb, var(--focus) 9%, var(--paper));
+      --guide:color-mix(in srgb, var(--muted) 62%, var(--line));
+      margin:0; padding:0; color:var(--ink); background:transparent;
+      font:14px/1.5 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    }
+    @media (prefers-color-scheme:dark) {
+      body {
+        --ink:var(--foreground, #edf1fa);
+        --muted:var(--muted-foreground, #b8c2d1);
+        --paper:var(--card, #202632);
+        --line:var(--border, #434e61);
+        --focus:var(--chart-1, #a9b5ff);
+        --add:var(--success, #64ddba);
+        --drop:var(--error, #ffab9c);
+      }
+    }
+    main { max-width:760px; margin:auto; padding:4px; }
+    header, .caption { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+    h1, h2, p { margin:0; }
+    h1 { font-size:clamp(16px,3vw,20px); letter-spacing:.02em; }
+    h2 { font-size:14px; }
+    .modes { display:flex; gap:2px; border-radius:9px; background:var(--wash); padding:3px; }
+    button {
+      cursor:pointer; font:inherit; color:var(--muted); border:1px solid transparent;
+      background:transparent; border-radius:6px; padding:4px clamp(6px,1.7vw,14px);
+      white-space:nowrap; font-size:13px;
+    }
+    button:hover { border-color:var(--focus); color:var(--ink); }
+    button:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+    button[aria-pressed="true"] {
+      color:var(--ink); font-weight:650; background:var(--paper);
+      box-shadow:0 1px 4px color-mix(in srgb,var(--ink) 14%,transparent);
+    }
+    #flow, #dag { display:grid; align-items:center; position:relative; }
+    #flow {
+      grid-template-columns:repeat(3,1fr); justify-items:center; height:152px;
+      margin:10px 0 12px; border-radius:12px;
+      background-color:color-mix(in srgb, var(--muted) 5%, transparent);
+      background-image:radial-gradient(color-mix(in srgb,var(--muted) 22%,transparent) .75px, transparent .9px);
+      background-size:12px 12px; background-position:center;
+    }
+    .wires { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+    .wires path { fill:none; stroke:currentColor; stroke-width:1.5; }
+    .wires polygon { fill:currentColor; }
+    #direct { color:var(--muted); }
+    #added, #newText { color:var(--add); }
+    [data-mode="diff"] #direct, [data-mode="diff"] #oldText { color:var(--drop); }
+    [data-mode="diff"] #direct path { stroke-dasharray:5 4; }
+    [data-mode="before"] :is(#added, #queue, #newText),
+    [data-mode="after"] :is(#direct, #oldText) { visibility:hidden; }
+    .node {
+      display:grid; justify-items:center; gap:4px; width:clamp(82px,18vw,122px);
+      background:var(--paper); border:1px solid var(--line); padding:9px 0;
+      font-weight:600; font-size:13px; border-radius:10px;
+    }
+    .node svg {
+      width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.65;
+      stroke-linejoin:round; stroke-linecap:round;
+    }
+    #queue svg { color:var(--add); }
+    .node.active {
+      border-color:var(--focus); box-shadow:0 0 0 1px var(--focus);
+      background:var(--wash);
+    }
+    .node.active svg { color:var(--focus); }
+    #oldText, #newText {
+      position:absolute; left:50%; transform:translateX(-50%);
+      font-size:12px; font-weight:600; line-height:18px;
+      background:var(--paper); padding:0 6px; border-radius:4px; color:var(--muted);
+    }
+    #oldText { top:9px; }
+    #newText { bottom:10px; color:var(--add); }
+    [data-mode="before"] #oldText { top:48px; }
+    [data-mode="after"] .node { transform:translateY(-9px); }
+    .caption p { color:var(--muted); font-size:12px; }
+    #dag {
+      grid-template-columns:repeat(3, min(26%,154px)); justify-content:space-between;
+      margin:9px 0 12px; row-gap:8px;
+    }
+    #dag button {
+      padding:7px 1px; color:var(--ink); border-color:var(--line);
+      border-radius:8px; background:var(--paper);
+    }
+    #dag button:hover { border-color:var(--focus); }
+    #dag button[aria-pressed="true"] {
+      color:var(--ink); background:var(--wash); border-color:var(--focus);
+      box-shadow:inset 0 0 0 .5px var(--focus);
+    }
+    .step {
+      font:600 12px ui-monospace,Consolas,monospace;
+      color:var(--muted); margin-right:clamp(3px,1vw,9px);
+    }
+    [aria-pressed="true"] .step { color:var(--focus); }
+    #contract, #gate { grid-row:1/3; }
+    #gate { grid-column:3; }
+    #dag g { color:var(--guide); }
+    #dag g.active { color:var(--focus); }
+    #dag g.active path { stroke-width:2.25; }
+    .detail {
+      border-top:1px solid var(--line); padding-top:9px; display:grid;
+      grid-template-columns:auto 1fr; align-items:baseline; gap:5px 12px; font-size:13px;
+    }
+    .label { color:var(--muted); font-size:12px; }
+    code { font:13px ui-monospace,Consolas,monospace; overflow-wrap:anywhere; }
+    @media (max-width:420px) {
+      #dag button, .modes button { font-size:12px; }
+      #dag { grid-template-columns:repeat(3,26%); }
+      .detail { gap:4px 9px; }
+    }
+  </style>
+</head>
+<body>
+  <p id="fallback">
+    订单通知解耦<br>
+    改造前　订单服务 → 同步调用 → 通知服务<br>
+    改造后　订单服务 → 消息队列 → 通知服务<br>
+    确定事件契约后，并行开发消息发布和消费去重。两端均通过测试后再灰度验收。
+    在浏览器中打开此文件可切换架构、查看阶段验收条件。
+  </p>
+  <main id="widget" hidden>
+    <header>
+      <h1>订单通知解耦</h1>
+      <div class="modes" role="group" aria-label="架构视图">
+        <button data-view="before">改造前</button>
+        <button data-view="after">改造后</button>
+        <button data-view="diff">差异</button>
+      </div>
+    </header>
+    <section id="flow" role="img" data-mode="diff" aria-label="架构变化">
+      <svg class="wires" aria-hidden="true">
+        <g id="direct"><path/><polygon/></g>
+        <g id="added">
+          <g id="enqueue"><path/><polygon/></g>
+          <g id="dequeue"><path/><polygon/></g>
+        </g>
+      </svg>
+      <div class="node" id="order">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21Z M9 8h6 M9 12h4"/>
+        </svg>
+        订单服务
+      </div>
+      <div class="node" id="queue">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="6" width="4" height="12" rx="1"/>
+          <rect x="10" y="6" width="4" height="12" rx="1"/>
+          <rect x="18" y="6" width="4" height="12" rx="1"/>
+        </svg>
+        消息队列
+      </div>
+      <div class="node" id="notify">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4Z M12 3V2 M10 20q2 3 4 0"/>
+        </svg>
+        通知服务
+      </div>
+      <span id="oldText"></span>
+      <span id="newText"></span>
+    </section>
+    <div class="caption">
+      <h2>实施依赖</h2>
+      <p id="scope"></p>
+    </div>
+    <div id="dag" role="group" aria-label="选择实施阶段，查看涉及的服务、文件和验收条件">
+      <svg class="wires" aria-hidden="true">
+        <g id="toPublish"><path/><polygon/></g>
+        <g id="toConsume"><path/><polygon/></g>
+        <g id="fromPublish"><path/><polygon/></g>
+        <g id="fromConsume"><path/><polygon/></g>
+      </svg>
+      <button id="contract" data-phase="contract"><span class="step">01</span>事件契约</button>
+      <button id="publish" data-phase="publish"><span class="step">2A</span>发布消息</button>
+      <button id="consume" data-phase="consume"><span class="step">2B</span>消费去重</button>
+      <button id="gate" data-phase="gate"><span class="step">03</span>灰度验收</button>
+    </div>
+    <div class="detail" aria-live="polite" aria-atomic="true">
+      <span class="label">文件</span><code id="file"></code>
+      <span class="label">验收</span><p id="check"></p>
+    </div>
+  </main>
+  <script>
+    const byId = id => document.getElementById(id);
+    const phases = {
+      contract: {
+        nodes: ['order', 'notify'], scope: '先统一两端的事件格式',
+        file: 'events/order.schema.json', check: '两端均能解析同一事件，缺少事件 ID 时拒收。'
+      },
+      publish: {
+        nodes: ['order', 'queue'], scope: '契约确定后，可与 2B 并行',
+        file: 'orders/outbox.ts', check: '队列离线时订单仍能提交，恢复后能补发事件。'
+      },
+      consume: {
+        nodes: ['queue', 'notify'], scope: '契约确定后，可与 2A 并行',
+        file: 'notify/consumer.ts', check: '重复投递同一事件三次，用户只收到一条通知。'
+      },
+      gate: {
+        nodes: ['order', 'queue', 'notify'], scope: '2A 和 2B 都通过后才能放量',
+        file: 'tests/canary.ts', check: '抽查首批 100 笔订单，通知无遗漏、无重复。'
+      }
+    };
+    const dependencies = [
+      ['toPublish', 'contract', 'publish'], ['toConsume', 'contract', 'consume'],
+      ['fromPublish', 'publish', 'gate'], ['fromConsume', 'consume', 'gate']
+    ];
+    const flow = byId('flow');
+    const dag = byId('dag');
+    let phase = 'publish';
+
+    // Coordinates are relative to each diagram, so arrows follow the buttons on resize.
+    function box(parent, id) {
+      const rect = byId(id).getBoundingClientRect();
+      const origin = parent.getBoundingClientRect();
+      const left = rect.left - origin.left;
+      const top = rect.top - origin.top;
+      return { left, top, right:left + rect.width, x:left + rect.width / 2, y:top + rect.height / 2 };
+    }
+
+    function arrow(id, path, x, y, down = false) {
+      const group = byId(id);
+      group.querySelector('path').setAttribute('d', path);
+      const head = group.querySelector('polygon');
+      head.setAttribute('points', '0,0 -7,-3.5 -7,3.5');
+      head.setAttribute('transform', `translate(${x} ${y}) rotate(${down ? 90 : 0})`);
+    }
+
+    function connect(id, source, target) {
+      const start = source.right + 2, stop = target.left - 2;
+      const middle = (start + stop - 6) / 2;
+      arrow(id, `M${start} ${source.y} C${middle} ${source.y} ${middle} ${target.y} ${stop - 6} ${target.y}`, stop, target.y);
+    }
+
+    function draw() {
+      const a = box(flow, 'order'), b = box(flow, 'queue'), c = box(flow, 'notify');
+      if (flow.dataset.mode === 'diff') {
+        arrow('direct', `M${a.x} ${a.top - 2} V28 Q${a.x} 18 ${a.x + 10} 18 H${c.x - 10} Q${c.x} 18 ${c.x} 28 V${c.top - 8}`, c.x, c.top - 2, true);
+      } else {
+        connect('direct', a, c);
+      }
+      connect('enqueue', a, b);
+      connect('dequeue', b, c);
+      for (const [id, from, to] of dependencies) {
+        connect(id, box(dag, from), box(dag, to));
+      }
+    }
+
+    function render(view, nextPhase) {
+      phase = nextPhase;
+      const selected = phases[phase];
+      flow.dataset.mode = view;
+      for (const button of document.querySelectorAll('[data-view]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.view === view));
+      }
+      for (const button of document.querySelectorAll('[data-phase]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.phase === phase));
+      }
+      for (const node of flow.querySelectorAll('.node')) {
+        node.classList.toggle('active', selected.nodes.includes(node.id));
+      }
+      for (const [id, from, to] of dependencies) {
+        byId(id).classList.toggle('active', phase === from || phase === to);
+      }
+      byId('oldText').textContent = view === 'diff' ? '移除 · 同步调用' : '同步调用';
+      byId('newText').textContent = view === 'diff' ? '新增 · 异步投递' : '异步投递';
+      const route = view === 'before' ? '同步调用通知服务' :
+        view === 'after' ? '通过队列异步投递' : '从同步调用改为通过队列异步投递';
+      const visible = selected.nodes.filter(id => view !== 'before' || id !== 'queue');
+      flow.setAttribute('aria-label', `订单服务${route}。本阶段关联${visible.map(id => byId(id).textContent.trim()).join('、')}`);
+      for (const field of ['scope', 'file', 'check']) byId(field).textContent = selected[field];
+      draw();
+    }
+
+    for (const button of document.querySelectorAll('[data-view]')) {
+      button.addEventListener('click', () => render(button.dataset.view, phase));
+    }
+    for (const button of document.querySelectorAll('[data-phase]')) {
+      button.addEventListener('click', () => render(flow.dataset.mode, button.dataset.phase));
+    }
+    byId('widget').hidden = false;
+    render('diff', phase);
+    byId('fallback').hidden = true;
+    const observer = new ResizeObserver(draw);
+    observer.observe(flow);
+    observer.observe(dag);
+  </script>
+</body>
+</html>

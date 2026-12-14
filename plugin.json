@@ -1,0 +1,18 @@
+{
+  "name": "native-visual-ui",
+  "displayName": "Native Visual UI",
+  "description": "Default-on native inline generative visualizations (SVG, HTML/CSS, Canvas, interactive simulators, and visual architecture/workflow plans) embedded directly inside chat responses via Antigravity's generative_ui runtime.",
+  "version": "1.2.0",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "poisonous-sheep",
+    "url": "https://github.com/poisonous-sheep"
+  },
+  "homepage": "https://github.com/poisonous-sheep/antigravity-native-visual-ui",
+  "repository": "https://github.com/poisonous-sheep/antigravity-native-visual-ui",
+  "suggestedPrompts": [
+    "详细讲解计算机网络中的电路交换、报文交换和分组交换",
+    "二次函数的三个系数分别有什么作用？",
+    "帮我设计一个高并发秒杀系统的架构改造方案与分阶段实施工作流"
+  ]
+}

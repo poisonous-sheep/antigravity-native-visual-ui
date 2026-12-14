@@ -1,0 +1,6 @@
+* text=auto eol=lf
+rules/AGENTS.md linguist-generated
+skills/native-visual-ui/SKILL.md linguist-generated
+adapters/*/AGENTS.md linguist-generated
+adapters/*/skills/native-visual-ui/SKILL.md linguist-generated
+*.png binary

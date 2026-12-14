@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<!-- VISUAL_META
+{
+  "id": "token-bucket",
+  "title": "令牌桶限流",
+  "summary": "满桶起步，按到达顺序先补充再扣款。选中任一请求看结算，改变容量或补速会重算全部七次请求。",
+  "elements": [
+    {"id":"remaining","visual":"实色格","meaning":"本次处理后尚可用的令牌，每格一枚"},
+    {"id":"spent","visual":"斜纹格","meaning":"本次放行所扣的令牌"},
+    {"id":"denied","visual":"叉号","meaning":"可用令牌少于需求，拒绝且不扣令牌"},
+    {"id":"trace","visual":"描边列","meaning":"当前选中的请求，列间距表示顺序，实际到达秒数见上方"}
+  ],
+  "initialState":{"capacity":5,"rate":1,"step":3,"times":[0,0,1,1,3,10,10],"costs":[2,2,3,2,2,1,5]}
+}
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>令牌桶限流</title>
+<style>
+* { box-sizing: border-box }
+body {
+  --ink: var(--foreground, #1e2a34);
+  --soft: var(--muted-foreground, #576778);
+  --line: var(--border, #dbe3e7);
+  --token: var(--chart-1, #087b73);
+  --stop: var(--error, #b63f24);
+  --go: var(--success, #08745f);
+  margin: 0;
+  color-scheme: light dark;
+  background: transparent;
+  color: var(--ink);
+  font: 14px/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    --ink: var(--foreground, #edf3f6);
+    --soft: var(--muted-foreground, #b1bec8);
+    --line: var(--border, #38454e);
+    --token: var(--chart-1, #58d0bb);
+    --stop: var(--error, #ff997f);
+    --go: var(--success, #6bdabe);
+  }
+}
+main { max-width: 700px; margin-inline: auto; padding: 12px clamp(10px, 3vw, 20px) }
+header, #totals, .key, .result, footer, label, .steps {
+  display: flex; align-items: center; gap: 8px;
+}
+h1 { margin: 0 auto 0 0; font-size: 19px; line-height: 26px }
+p { margin: 0 }
+.intro { margin: 4px 0 14px; color: var(--soft); font-size: 13px }
+.pass { color: var(--go) }
+.deny { color: var(--stop) }
+.key { color: var(--soft); font-size: 12px; gap: 6px; margin-bottom: 6px }
+.key i { width: 13px; height: 10px; border-radius: 2px }
+.key i + span { margin-right: 6px }
+.key small { margin-left: auto; font-size: inherit }
+.left { background: var(--token) }
+.spent {
+  background: repeating-linear-gradient(125deg, transparent 0 2px, var(--token) 2px 3.5px)
+    color-mix(in srgb, var(--token) 12%, transparent);
+}
+.empty { background: color-mix(in srgb, var(--ink) 8%, transparent) }
+.chart { display: grid; grid-template-columns: 30px 1fr; gap: 4px }
+#trace { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px }
+.axis, #trace button {
+  display: grid; grid-template-rows: 22px 96px 22px; align-items: center;
+  gap: 4px; padding: 5px 0; text-align: center; font-size: 13px;
+}
+.axis { color: var(--soft); font-size: 12px }
+.axis div { align-self: stretch; display: flex; flex-direction: column; justify-content: space-between }
+button, select {
+  font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--line);
+  background: transparent; border-radius: 7px;
+}
+button:focus-visible, select:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px }
+button:hover:enabled, select:hover { background: color-mix(in srgb, var(--ink) 6%, transparent) }
+button:disabled { opacity: .35; cursor: default }
+#trace button { border: 1px solid transparent; padding-block: 4px }
+#trace button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--token) 9%, transparent);
+  border-color: var(--token);
+}
+.stack { display: grid; gap: 3px; align-self: stretch; justify-self: center; width: min(70%, 48px) }
+.stack i { border-radius: 2px }
+.cost { font-size: 14px; font-weight: 650 }
+.cost::before { margin-right: 2px; font-size: 13px }
+.cost.pass::before { content: '✓' }
+.cost.deny::before { content: '×' }
+section { padding: 12px 0; border-bottom: 1px solid var(--line) }
+.result { font-weight: 600 }
+#decision { margin-left: auto }
+#account { margin-top: 4px; color: var(--soft); font-size: 13px }
+footer { flex-wrap: wrap; padding-top: 12px; gap: 12px; font-size: 13px }
+select { padding: 0 5px; height: 32px; font-weight: 600 }
+option { color: CanvasText; background: Canvas }
+label, .steps { gap: 5px }
+.steps { margin-left: auto }
+.steps button { display: grid; place-items: center; height: 32px; min-width: 34px; padding: 0 8px }
+.steps svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+@media (max-width: 420px) {
+  footer { gap: 7px }
+  .intro, #account { font-size: 12px }
+  .steps button { padding: 0 5px; min-width: 32px }
+}
+[hidden] { display: none !important }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>令牌桶限流</h1>
+    <span id="totals" hidden>
+      <span class="pass">放行 <b id="passed"></b></span>
+      <span class="deny">拒绝 <b id="denied"></b></span>
+    </span>
+  </header>
+  <p class="intro">初始满桶，按顺序处理请求。令牌不足时拒绝，保留余额。</p>
+  <div id="fallback">
+    <p>容量 5 枚，每秒补 1 枚。两次请求各用 2 枚，桶里剩 1 枚。1 秒后有 2 枚，第三次请求需要 3 枚，因而被拒绝。</p>
+    <p>在浏览器中打开此文件，可逐步查看请求并调整参数。</p>
+  </div>
+  <div id="interactive" hidden>
+  <div class="key">
+    <i class="left"></i><span>剩余</span><i class="spent"></i><span>本次扣除</span>
+    <small>每格 1 枚 · 点击列查看结算</small>
+  </div>
+  <div class="chart">
+    <div class="axis" aria-hidden="true">
+      <span>时刻</span><div><span id="ceiling"></span><span>0</span></div><span>需求</span>
+    </div>
+    <div id="trace" role="group" aria-label="按到达顺序排列的七次请求"></div>
+  </div>
+  <section aria-live="polite" aria-atomic="true">
+    <div class="result">
+      <span id="request"></span><strong id="verdict"></strong>
+      <span id="decision"></span><span>余 <b id="remaining"></b> 枚</span>
+    </div>
+    <p id="account"></p>
+  </section>
+  <footer>
+    <label>容量<select id="capacity" aria-label="桶容量（枚）">
+      <option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option>
+    </select></label>
+    <label>每秒补<select id="rate" aria-label="补充速率（枚每秒）">
+      <option>0</option><option selected>1</option><option>2</option><option>3</option>
+    </select></label>
+    <div class="steps">
+      <button id="reset" title="恢复初始参数并回到第一次请求">重置</button>
+      <button id="prev" aria-label="上一步" title="上一步">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+      </button>
+      <button id="next" aria-label="下一步" title="下一步">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+      </button>
+    </div>
+  </footer>
+  </div>
+</main>
+<script>
+'use strict';
+const get = id => document.getElementById(id);
+const requests = [
+  // [arrival time in seconds, required tokens]
+  [0, 2], [0, 2], [1, 3], [1, 2], [3, 2], [10, 1], [10, 5]
+];
+
+function simulate(capacity, rate) {
+  let balance = capacity;
+  let lastTime = 0;
+  return requests.map(([time, cost]) => {
+    const start = balance;
+    const elapsed = time - lastTime;
+    const accrued = elapsed * rate;
+    const available = Math.min(capacity, start + accrued);
+    const pass = available >= cost;
+    balance = available - (pass ? cost : 0);
+    lastTime = time;
+    return {time, cost, start, elapsed, accrued, available, pass, balance};
+  });
+}
+
+const columns = requests.map(([time, cost], index) => {
+  const button = document.createElement('button');
+  const clock = document.createElement('span');
+  const stack = document.createElement('span');
+  const demand = document.createElement('span');
+  button.dataset.step = index + 1;
+  clock.textContent = time + 's';
+  stack.className = 'stack';
+  demand.textContent = cost;
+  button.append(clock, stack, demand);
+  button.addEventListener('click', () => render(index));
+  get('trace').append(button);
+  return {button, stack, demand};
+});
+
+let current = 2;
+function render(index) {
+  current = Math.max(0, Math.min(index, requests.length - 1));
+  const capacity = Number(get('capacity').value);
+  const rate = Number(get('rate').value);
+  const events = simulate(capacity, rate);
+  const passed = events.filter(event => event.pass).length;
+  get('passed').textContent = passed;
+  get('denied').textContent = events.length - passed;
+  get('ceiling').textContent = capacity;
+  events.forEach(({time, cost, available, pass, balance}, i) => {
+    const {button, stack, demand} = columns[i];
+    button.setAttribute('aria-pressed', String(i === current));
+    button.setAttribute('aria-label',
+      `第 ${i + 1} 次，第 ${time} 秒，需 ${cost} 枚，${pass ? '放行' : '拒绝'}，余 ${balance} 枚`);
+    demand.className = 'cost ' + (pass ? 'pass' : 'deny');
+    stack.replaceChildren();
+    for (let level = capacity; level > 0; level--) {
+      const cell = document.createElement('i');
+      cell.className = level <= balance ? 'left' : level <= available ? 'spent' : 'empty';
+      stack.append(cell);
+    }
+  });
+
+  const {cost, start, elapsed, accrued, available, pass, balance} = events[current];
+  get('request').textContent = `第 ${current + 1} 次`;
+  get('verdict').className = pass ? 'pass' : 'deny';
+  get('verdict').textContent = pass ? '放行' : '拒绝';
+  get('decision').textContent = pass ? `扣 ${cost} 枚` : `${available} < ${cost}，不扣`;
+  get('remaining').textContent = balance;
+  const capNote = start + accrued > capacity ? `，封顶 ${capacity} 枚` : '';
+  get('account').textContent =
+    `原有 ${start} 枚 + ${elapsed} 秒 × 每秒 ${rate} 枚 = ${start + accrued} 枚${capNote}。`;
+  get('prev').disabled = current === 0;
+  get('next').disabled = current === events.length - 1;
+}
+
+for (const id of ['capacity', 'rate']) {
+  get(id).addEventListener('change', () => render(current));
+}
+get('prev').addEventListener('click', () => render(current - 1));
+get('next').addEventListener('click', () => render(current + 1));
+get('reset').addEventListener('click', () => {
+  get('capacity').value = '5';
+  get('rate').value = '1';
+  render(0);
+});
+render(current);
+get('fallback').hidden = true;
+get('totals').hidden = false;
+get('interactive').hidden = false;
+</script>
+</body>
+</html>
